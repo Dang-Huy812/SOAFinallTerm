@@ -1,0 +1,47 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Node / Web
+node_modules/
+dist/
+build/
+.npm/
+
+# Java
+target/
+*.class
+*.jar
+*.war
+.gradle/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+.pytest_cache/
+
+# PHP
+vendor/
+composer.phar
+
+# Go
+bin/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# IDE & Editor files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
