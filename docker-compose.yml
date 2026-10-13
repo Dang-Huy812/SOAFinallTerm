@@ -64,5 +64,33 @@ services:
       retries: 5
       start_period: 5s
 
+  otp-service:
+    build:
+      context: ./services/otp-service
+      dockerfile: Dockerfile
+    container_name: otp-service
+    restart: unless-stopped
+    environment:
+      PORT: 8005
+      INTERNAL_KEY: ${INTERNAL_KEY}
+      OTP_HMAC_KEY: ${OTP_HMAC_KEY}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_SECURITY: ${SMTP_SECURITY}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM}
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
 volumes:
   postgres_data:

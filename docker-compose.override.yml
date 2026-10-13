@@ -1,8 +1,20 @@
 # ==============================================================================
 # Development Override
-# Mở cổng 8004 để test payment-service trực tiếp từ máy host (chỉ dùng khi phát triển)
+# Mở cổng để test trực tiếp từ máy host và giả lập SMTP bằng Mailpit (chỉ dùng khi phát triển)
 # ==============================================================================
 services:
   payment-service:
     ports:
       - "8004:8004"
+
+  otp-service:
+    ports:
+      - "8005:8005"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025" # SMTP server
+      - "8025:8025" # Web UI & REST API
