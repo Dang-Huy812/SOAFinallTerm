@@ -84,7 +84,7 @@ Quy tắc phân quyền:
 - **Không trùng** OTP đang hiệu lực của booking khác (trùng thì sinh lại).
 - Hiệu lực tối đa **5 phút** (Redis TTL 300 giây).
 - **Dùng thành công một lần**: xoá ngay khi đúng.
-- Lưu dạng băm (SHA-256 + muối ngẫu nhiên), không lưu OTP gốc.
+- Lưu dạng băm HMAC-SHA256 với khoá bí mật `OTP_HMAC_KEY` (biến môi trường), không lưu OTP gốc.
 - Sai 5 lần thì OTP đó bị khoá. Xin OTP mới làm OTP cũ vô hiệu.
 - Gửi qua **email thật** bằng SMTP, cấu hình bằng biến môi trường `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`.
 
@@ -198,7 +198,7 @@ transactions(id PK, account_id FK, type CHECK IN ('PAYMENT','REFUND','TOPUP'), a
 **Redis (otp-service)**
 
 ```
-otp:{booking_id}      → hash(code_hash, salt, attempts)   TTL 300s
+otp:{booking_id}      → hash(code_hash, attempts)   TTL 300s
 otp_code:{code_hash}  → booking_id                        TTL 300s  (đảm bảo không trùng OTP đang hiệu lực)
 ```
 
@@ -285,7 +285,7 @@ Nút "Xác nhận đặt phòng" chỉ bật khi dữ liệu đầy đủ và h�
 - Trong container dùng **tên service** làm host (`postgres`, `redis`, `auth-service`...), không dùng `localhost`.
 - Chỉ `web` (3000:80) và `api-gateway` (8080) có `ports`. Các service khác không mở cổng ra máy.
 - Dùng `healthcheck` cho `postgres` và `redis`; service dùng `depends_on` với `condition: service_healthy`. Code kết nối DB phải **thử lại** vài lần khi khởi động.
-- Cấu hình qua `.env` (không commit), commit `.env.example` gồm: `JWT_SECRET`, `INTERNAL_KEY`, `POSTGRES_ADMIN_PASSWORD`, mật khẩu từng DB user, `SMTP_*`.
+- Cấu hình qua `.env` (không commit), commit `.env.example` gồm: `JWT_SECRET`, `OTP_HMAC_KEY`, `INTERNAL_KEY`, `POSTGRES_ADMIN_PASSWORD`, mật khẩu từng DB user, `SMTP_*`.
 - `.gitattributes` đặt `* text=auto eol=lf` để script không hỏng khi chạy trong container Linux.
 
 ## 13. Cấu trúc repo

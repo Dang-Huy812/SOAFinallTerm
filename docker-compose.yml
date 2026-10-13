@@ -40,5 +40,29 @@ services:
       retries: 5
       start_period: 5s
 
+  payment-service:
+    build:
+      context: ./services/payment-service
+      dockerfile: Dockerfile
+    container_name: payment-service
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${PAYMENT_DB_USER:-payment_user}
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      DB_NAME: ${PAYMENT_DB_NAME:-payment_db}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+      PORT: 8004
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8004/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
 volumes:
   postgres_data:
