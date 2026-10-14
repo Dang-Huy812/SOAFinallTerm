@@ -92,5 +92,33 @@ services:
       retries: 5
       start_period: 5s
 
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    container_name: auth-service
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${AUTH_DB_USER:-auth_user}
+      DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      DB_NAME: ${AUTH_DB_NAME:-auth_db}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+      PHP_CLI_SERVER_WORKERS: 4
+      SEED_GUEST1_EMAIL: ${SEED_GUEST1_EMAIL:-guest1@example.com}
+      SEED_GUEST2_EMAIL: ${SEED_GUEST2_EMAIL:-guest2@example.com}
+      SEED_GUEST3_EMAIL: ${SEED_GUEST3_EMAIL:-guest3@example.com}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(json_decode(file_get_contents('http://localhost:8001/health'), true)['status'] === 'ok' ? 0 : 1);"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
 volumes:
   postgres_data:
