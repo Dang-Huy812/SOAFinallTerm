@@ -266,6 +266,11 @@ func (app *GatewayApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Bỏ tiền tố /api khi chuyển tiếp tới upstream service
 	r.URL.Path = strippedPath
 
+	// Giới hạn thời gian chờ tối đa 15 giây cho toàn bộ quá trình proxy tới upstream
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	r = r.WithContext(ctx)
+
 	// Chuyển tiếp request tới đúng service
 	switch target {
 	case TargetAuth:

@@ -15,6 +15,10 @@ services:
     ports:
       - "8005:8005"
 
+  hotel-service:
+    ports:
+      - "8002:8002"
+
   mailpit:
     image: axllent/mailpit:latest
     container_name: mailpit

@@ -120,6 +120,31 @@ services:
       retries: 10
       start_period: 15s
 
+  hotel-service:
+    build:
+      context: ./services/hotel-service
+      dockerfile: Dockerfile
+    container_name: hotel-service
+    restart: unless-stopped
+    environment:
+      PORT: 8002
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${HOTEL_DB_USER:-hotel_user}
+      DB_PASSWORD: ${HOTEL_DB_PASSWORD}
+      DB_NAME: ${HOTEL_DB_NAME:-hotel_db}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+      BOOKING_URL: http://booking-service:8003
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   api-gateway:
     build:
       context: ./services/api-gateway
@@ -141,6 +166,8 @@ services:
       auth-service:
         condition: service_started
       payment-service:
+        condition: service_started
+      hotel-service:
         condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
