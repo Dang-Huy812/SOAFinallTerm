@@ -42,7 +42,9 @@ import json
 import os
 import sys
 import time
+import subprocess, shlex
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -160,7 +162,8 @@ def run_tests():
     check("Tất cả khách sạn trả về có fromPrice", all_approved)
 
     # Lọc theo city
-    status, data_danang, _ = http_request(HOTEL_URL, "GET", "/hotels?city=Đà Nẵng")
+    import urllib.parse
+    status, data_danang, _ = http_request(HOTEL_URL, "GET", f"/hotels?city={urllib.parse.quote('Đà Nẵng')}")
     danang_items = data_danang.get("items", [])
     check("Tìm kiếm thành phố 'Đà Nẵng' có kết quả", len(danang_items) >= 2, f"count={len(danang_items)}")
 
@@ -445,6 +448,30 @@ def run_tests():
         "address": "12 Tràng Tiền"
     }, headers={"Authorization": f"Bearer {token_partner2}"})
     check("PARTNER2 sửa khách sạn của PARTNER1 qua Gateway trả 403 FORBIDDEN", status == 403 and data.get("code") == "FORBIDDEN", f"status={status}")
+
+    # 24.5. Partner1 GET /partner/hotels returns only own hotels
+    print("\n24.5. Partner1 GET /partner/hotels returns own list")
+    status, partner_hotels, _ = http_request(HOTEL_URL, "GET", "/partner/hotels", headers=partner1_headers)
+    check("Partner1 GET /partner/hotels status 200", status == 200, f"status={status}")
+    if isinstance(partner_hotels, dict):
+        items = partner_hotels.get("items", [])
+        check("Partner1 list contains only hotels with ownerId 2", all(h.get("ownerId") == 2 for h in items), f"items={items}")
+
+    # 24.6. Admin PATCH to REJECTED with rejectReason succeeds
+    print("\n24.6. Admin PATCH to REJECTED with rejectReason succeeds")
+    status, rejected_hotel, _ = http_request(HOTEL_URL, "PATCH", f"/admin/hotels/{test_hotel_id}/status",
+                                             {"status": "REJECTED", "rejectReason": "Test reason"}, headers=admin_headers)
+    check("Admin REJECTED with reason returns 200", status == 200 and rejected_hotel.get("status") == "REJECTED", f"status={status}, data={rejected_hotel}")
+
+    # 24.7. GET /internal/room-types/9999 returns 404
+    print("\n24.7. GET /internal/room-types/9999 returns 404")
+    status, data, _ = http_request(HOTEL_URL, "GET", "/internal/room-types/9999", headers=internal_headers)
+    check("Nonexistent internal room-type returns 404", status == 404, f"status={status}")
+
+    # 24.8. GET /internal/hotels/9999 returns 404
+    print("\n24.8. GET /internal/hotels/9999 returns 404")
+    status, data, _ = http_request(HOTEL_URL, "GET", "/internal/hotels/9999", headers=internal_headers)
+    check("Nonexistent internal hotel returns 404", status == 404, f"status={status}")
 
     print("\n" + "=" * 70)
     print(f"KẾT QUẢ KIỂM THỬ TÍCH HỢP: {PASSED} PASSED, {FAILED} FAILED")
