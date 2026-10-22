@@ -34,6 +34,7 @@ public class Server {
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", String.valueOf(DEFAULT_PORT)));
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/health", new HealthHandler());
+        server.createContext("/bookings", new BookingHandler());
         // Catch‑all context for unknown paths
         server.createContext("/", new NotFoundHandler());
         server.setExecutor(Executors.newFixedThreadPool(THREAD_POOL_SIZE));
@@ -85,12 +86,29 @@ public class Server {
 
     /** Utility: log request with X-Request-ID (if present) */
 // Utility: log request (just logs, header already set)
-    private static void logRequest(HttpExchange exchange) {
+    /**
+     * Kiểm tra X-Internal-Key cho các đường /internal/*
+     * Nếu thiếu hoặc không khớp, ném HttpException 403 FORBIDDEN.
+     */
+    private static void requireValidInternalKey(HttpExchange exchange) throws HttpException {
+        String header = exchange.getRequestHeaders().getFirst("X-Internal-Key");
+        String expected = System.getenv("INTERNAL_KEY");
+        if (header == null || expected == null) {
+            throw new HttpException(403, "FORBIDDEN", "Missing X-Internal-Key", java.util.Collections.emptyMap());
+        }
+        // Constant‑time comparison
+        if (!java.security.MessageDigest.isEqual(header.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                expected.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            throw new HttpException(403, "FORBIDDEN", "Invalid X-Internal-Key", java.util.Collections.emptyMap());
+        }
+    }
+
+    public static void logRequest(HttpExchange exchange) {
         String requestId = (String) exchange.getAttribute("requestId");
         System.out.println("[" + Instant.now() + "] " + exchange.getRequestMethod() + " " + exchange.getRequestURI() + " X-Request-ID=" + requestId);
     }
     // Initialize request ID: generate (or use client-provided), store as attribute, add header once
-    private static void initRequestId(HttpExchange exchange) {
+    public static void initRequestId(HttpExchange exchange) {
         String requestId = getOrGenerateRequestId(exchange);
         exchange.setAttribute("requestId", requestId);
         exchange.getResponseHeaders().add("X-Request-ID", requestId);
@@ -130,7 +148,7 @@ public class Server {
     }
 
     /** Send JSON response */
-    private static void sendJson(HttpExchange exchange, int status, Map<String, Object> data) throws IOException {
+    public static void sendJson(HttpExchange exchange, int status, Map<String, Object> data) throws IOException {
         String json = Json.stringify(data);
         byte[] bytes = json.getBytes("UTF-8");
         exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
@@ -141,7 +159,7 @@ public class Server {
     }
 
     /** Send error JSON following api‑contract */
-    private static void sendError(HttpExchange exchange, int httpStatus, String code, String message, Map<String, Object> details) throws IOException {
+    public static void sendError(HttpExchange exchange, int httpStatus, String code, String message, Map<String, Object> details) throws IOException {
         // Lấy X-Request-ID đã được khởi tạo và lưu trong thuộc tính exchange
         String requestId = (String) exchange.getAttribute("requestId");
         if (requestId == null) {
