@@ -145,6 +145,30 @@ services:
       retries: 5
       start_period: 5s
 
+  booking-service:
+    build:
+      context: ./services/booking-service
+      dockerfile: Dockerfile
+    container_name: booking-service
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${BOOKING_DB_USER:-booking_user}
+      DB_PASSWORD: ${BOOKING_DB_PASSWORD}
+      DB_NAME: ${BOOKING_DB_NAME:-booking_db}
+      INTERNAL_KEY: ${INTERNAL_KEY}
+      PORT: 8003
+      HOLD_SWEEP_SECONDS: ${HOLD_SWEEP_SECONDS:-60}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://localhost:8003/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
   api-gateway:
     build:
       context: ./services/api-gateway

@@ -59,6 +59,8 @@ Bảng mã lỗi (`code`):
 | `DOWNSTREAM_ERROR` | 502 | Service phía dưới trả lỗi không mong đợi |
 | `SERVICE_UNAVAILABLE` | 503 | Service phía dưới không phản hồi (timeout, mất kết nối) |
 | `INTERNAL_ERROR` | 500 | Lỗi nội bộ |
+| `METHOD_NOT_ALLOWED` | 405 | Sai phương thức HTTP cho đường dẫn này |
+| `PAYLOAD_TOO_LARGE` | 413 | Nội dung gửi lên vượt quá 1 MB |
 
 ### Header
 | Header | Hướng | Ý nghĩa |

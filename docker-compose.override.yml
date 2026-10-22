@@ -1,24 +1,19 @@
-# ==============================================================================
-# Development Override
-# Mở cổng để test trực tiếp từ máy host và giả lập SMTP bằng Mailpit (chỉ dùng khi phát triển)
-# ==============================================================================
 services:
+  booking-service:
+    ports:
+      - "8003:8003"
   payment-service:
     ports:
       - "8004:8004"
-
   auth-service:
     ports:
       - "8001:8001"
-
   otp-service:
     ports:
       - "8005:8005"
-
   hotel-service:
     ports:
       - "8002:8002"
-
   mailpit:
     image: axllent/mailpit:latest
     container_name: mailpit

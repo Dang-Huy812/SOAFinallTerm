@@ -11,4 +11,4 @@ FROM eclipse-temurin:21-jre AS runtime
 WORKDIR /app
 COPY --from=builder /app/target/booking-service-1.0.0.jar ./booking-service.jar
 # No server yet, entrypoint can be overridden when running
-CMD ["java", "-jar", "booking-service.jar"]
+CMD ["java", "-cp", "booking-service.jar", "com.example.bookingservice.Server"]
