@@ -71,134 +71,140 @@ public class Json {
     }
 
     // ---------- parsing ----------
-    private static int index;
-    private static String src;
-
+    // Parser phải thread-safe: HTTP server xử lý nhiều request song song,
+    // mỗi lần parse dùng một instance riêng, không dùng biến static dùng chung.
     public static Object parse(String json) throws Exception {
-        src = json.trim();
-        index = 0;
-        Object val = parseValue();
-        skipWhitespace();
-        if (index != src.length()) throw new Exception("Extra characters after JSON value");
+        if (json == null) throw new Exception("JSON null");
+        Parser p = new Parser(json.trim());
+        Object val = p.parseValue();
+        p.skipWhitespace();
+        if (p.index != p.src.length()) throw new Exception("Extra characters after JSON value");
         return val;
     }
 
-    private static Object parseValue() throws Exception {
-        skipWhitespace();
-        if (index >= src.length()) throw new Exception("Unexpected end of JSON");
-        char c = src.charAt(index);
-        return switch (c) {
-            case '{' -> parseObject();
-            case '[' -> parseArray();
-            case '"' -> parseString();
-            case 't', 'f' -> parseBoolean();
-            case 'n' -> parseNull();
-            default -> {
-                if (c == '-' || (c >= '0' && c <= '9')) yield parseNumber();
-                else throw new Exception("Invalid JSON character: " + c);
+    private static final class Parser {
+        private final String src;
+        private int index;
+
+        Parser(String src) { this.src = src; }
+
+        Object parseValue() throws Exception {
+            skipWhitespace();
+            if (index >= src.length()) throw new Exception("Unexpected end of JSON");
+            char c = src.charAt(index);
+            return switch (c) {
+                case '{' -> parseObject();
+                case '[' -> parseArray();
+                case '"' -> parseString();
+                case 't', 'f' -> parseBoolean();
+                case 'n' -> parseNull();
+                default -> {
+                    if (c == '-' || (c >= '0' && c <= '9')) yield parseNumber();
+                    else throw new Exception("Invalid JSON character: " + c);
+                }
+            };
+        }
+
+        private Map<String,Object> parseObject() throws Exception {
+            Map<String,Object> map = new LinkedHashMap<>();
+            index++; // skip '{'
+            skipWhitespace();
+            if (peek() == '}') { index++; return map; }
+            while (true) {
+                skipWhitespace();
+                String key = parseString();
+                skipWhitespace();
+                if (nextChar() != ':') throw new Exception("Expected ':' after object key");
+                Object value = parseValue();
+                map.put(key, value);
+                skipWhitespace();
+                char ch = nextChar();
+                if (ch == '}') break;
+                if (ch != ',') throw new Exception("Expected ',' or '}' in object");
             }
-        };
-    }
-
-    private static Map<String,Object> parseObject() throws Exception {
-        Map<String,Object> map = new LinkedHashMap<>();
-        index++; // skip '{'
-        skipWhitespace();
-        if (peek() == '}') { index++; return map; }
-        while (true) {
-            skipWhitespace();
-            String key = parseString();
-            skipWhitespace();
-            if (nextChar() != ':') throw new Exception("Expected ':' after object key");
-            Object value = parseValue();
-            map.put(key, value);
-            skipWhitespace();
-            char ch = nextChar();
-            if (ch == '}') break;
-            if (ch != ',') throw new Exception("Expected ',' or '}' in object");
+            return map;
         }
-        return map;
-    }
 
-    private static List<Object> parseArray() throws Exception {
-        List<Object> list = new ArrayList<>();
-        index++; // skip '['
-        skipWhitespace();
-        if (peek() == ']') { index++; return list; }
-        while (true) {
-            Object v = parseValue();
-            list.add(v);
+        private List<Object> parseArray() throws Exception {
+            List<Object> list = new ArrayList<>();
+            index++; // skip '['
             skipWhitespace();
-            char ch = nextChar();
-            if (ch == ']') break;
-            if (ch != ',') throw new Exception("Expected ',' or ']' in array");
+            if (peek() == ']') { index++; return list; }
+            while (true) {
+                Object v = parseValue();
+                list.add(v);
+                skipWhitespace();
+                char ch = nextChar();
+                if (ch == ']') break;
+                if (ch != ',') throw new Exception("Expected ',' or ']' in array");
+            }
+            return list;
         }
-        return list;
-    }
 
-    private static String parseString() throws Exception {
-        StringBuilder sb = new StringBuilder();
-        if (nextChar() != '"') throw new Exception("String must start with \"");
-        while (true) {
-            if (index >= src.length()) throw new Exception("Unterminated string");
-            char c = src.charAt(index++);
-            if (c == '\\') {
-                if (index >= src.length()) throw new Exception("Unterminated escape");
-                char esc = src.charAt(index++);
-                sb.append(switch (esc) {
-                    case '"' -> '"';
-                    case '\\' -> '\\';
-                    case '/' -> '/';
-                    case 'b' -> '\b';
-                    case 'f' -> '\f';
-                    case 'n' -> '\n';
-                    case 'r' -> '\r';
-                    case 't' -> '\t';
-                    case 'u' -> {
-                        if (index + 4 > src.length()) throw new Exception("Invalid unicode escape");
-                        String hex = src.substring(index, index + 4);
-                        index += 4;
-                        yield (char) Integer.parseInt(hex, 16);
-                    }
-                    default -> throw new Exception("Invalid escape character: "+esc);
-                });
-            } else if (c == '"') {
-                break;
-            } else {
-                sb.append(c);
+        private String parseString() throws Exception {
+            StringBuilder sb = new StringBuilder();
+            if (nextChar() != '"') throw new Exception("String must start with \"");
+            while (true) {
+                if (index >= src.length()) throw new Exception("Unterminated string");
+                char c = src.charAt(index++);
+                if (c == '\\') {
+                    if (index >= src.length()) throw new Exception("Unterminated escape");
+                    char esc = src.charAt(index++);
+                    sb.append(switch (esc) {
+                        case '"' -> '"';
+                        case '\\' -> '\\';
+                        case '/' -> '/';
+                        case 'b' -> '\b';
+                        case 'f' -> '\f';
+                        case 'n' -> '\n';
+                        case 'r' -> '\r';
+                        case 't' -> '\t';
+                        case 'u' -> {
+                            if (index + 4 > src.length()) throw new Exception("Invalid unicode escape");
+                            String hex = src.substring(index, index + 4);
+                            index += 4;
+                            yield (char) Integer.parseInt(hex, 16);
+                        }
+                        default -> throw new Exception("Invalid escape character: "+esc);
+                    });
+                } else if (c == '"') {
+                    break;
+                } else {
+                    sb.append(c);
+                }
+            }
+            return sb.toString();
+        }
+
+        private Boolean parseBoolean() throws Exception {
+            if (src.startsWith("true", index)) { index += 4; return Boolean.TRUE; }
+            if (src.startsWith("false", index)) { index += 5; return Boolean.FALSE; }
+            throw new Exception("Invalid token for boolean");
+        }
+
+        private Object parseNull() throws Exception {
+            if (src.startsWith("null", index)) { index += 4; return null; }
+            throw new Exception("Invalid token for null");
+        }
+
+        private Number parseNumber() throws Exception {
+            int start = index;
+            if (src.charAt(index) == '-') index++;
+            while (index < src.length() && Character.isDigit(src.charAt(index))) index++;
+            // ignore fractional/exponent for simplicity – treat everything as long
+            String numStr = src.substring(start, index);
+            try {
+                return Long.parseLong(numStr);
+            } catch (NumberFormatException e) {
+                throw new Exception("Invalid number: " + numStr);
             }
         }
-        return sb.toString();
-    }
 
-    private static Boolean parseBoolean() throws Exception {
-        if (src.startsWith("true", index)) { index += 4; return Boolean.TRUE; }
-        if (src.startsWith("false", index)) { index += 5; return Boolean.FALSE; }
-        throw new Exception("Invalid token for boolean");
-    }
-
-    private static Object parseNull() throws Exception {
-        if (src.startsWith("null", index)) { index += 4; return null; }
-        throw new Exception("Invalid token for null");
-    }
-
-    private static Number parseNumber() throws Exception {
-        int start = index;
-        if (src.charAt(index) == '-') index++;
-        while (index < src.length() && Character.isDigit(src.charAt(index))) index++;
-        // ignore fractional/exponent for simplicity – treat everything as long
-        String numStr = src.substring(start, index);
-        try {
-            return Long.parseLong(numStr);
-        } catch (NumberFormatException e) {
-            throw new Exception("Invalid number: " + numStr);
+        private void skipWhitespace() {
+            while (index < src.length() && Character.isWhitespace(src.charAt(index))) index++;
         }
-    }
 
-    private static void skipWhitespace() {
-        while (index < src.length() && Character.isWhitespace(src.charAt(index))) index++;
+        private char peek() { return index < src.length() ? src.charAt(index) : '\0'; }
+        private char nextChar() { return src.charAt(index++); }
     }
-
-    private static char peek() { return index < src.length() ? src.charAt(index) : '\0'; }
-    private static char nextChar() { return src.charAt(index++); }
 }
