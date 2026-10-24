@@ -83,52 +83,95 @@ public class BookingHandler implements HttpHandler {
             String roomInfoJson = new HotelClient().getRoomType(String.valueOf(roomTypeId), (String) exchange.getAttribute("requestId"));
             @SuppressWarnings("unchecked")
             Map<String, Object> roomInfoMap = (Map<String, Object>) Json.parse(roomInfoJson);
-            String status = (String) roomInfoMap.get("status");
-            if (!"APPROVED".equalsIgnoreCase(status)) {
-                throw new HttpException(422, "HOTEL_NOT_AVAILABLE", "Khách sạn chưa được duyệt", Map.of());
+            // Cấu trúc response hotel-service trả về:
+            // { id, name, capacity, pricePerNight, totalRooms,
+            //   hotel: { id, name, ownerId, status } }
+            // Phải đọc status và hotelName từ object lồng "hotel", không phải root.
+            @SuppressWarnings("unchecked")
+            Map<String, Object> hotelInfo = (Map<String, Object>) roomInfoMap.get("hotel");
+            if (hotelInfo == null) {
+                throw new HttpException(502, "DOWNSTREAM_ERROR", "Phan hoi hotel-service thieu truong hotel", Map.of());
             }
-            Number priceNum = (Number) roomInfoMap.get("price");
+            String status = (String) hotelInfo.get("status");
+            if (!"APPROVED".equalsIgnoreCase(status)) {
+                throw new HttpException(422, "HOTEL_NOT_AVAILABLE", "Khach san chua duoc duyet", Map.of());
+            }
+            // pricePerNight ở root, hotelName lấy từ hotel.name
+            Number priceNum = (Number) roomInfoMap.get("pricePerNight");
             long price = priceNum != null ? priceNum.longValue() : 0L;
-            String hotelName = (String) roomInfoMap.get("hotelName");
+            String hotelName = (String) hotelInfo.get("name");
             String roomName = (String) roomInfoMap.get("name");
             Number capacityNum = (Number) roomInfoMap.get("capacity");
             int capacity = capacityNum != null ? capacityNum.intValue() : 0;
             if (guests > capacity) {
                 throw new HttpException(422, "GUESTS_EXCEED_CAPACITY", "Số khách vượt sức chứa phòng", Map.of());
             }
+            // ownerId, hotelId từ object hotel lồng trong response
+            Number ownerIdNum = (Number) hotelInfo.get("ownerId");
+            long ownerId = ownerIdNum != null ? ownerIdNum.longValue() : 0L;
+            Number hotelIdNum = (Number) hotelInfo.get("id");
+            long hotelId = hotelIdNum != null ? hotelIdNum.longValue() : 0L;
+            Number totalRoomsNum = (Number) roomInfoMap.get("totalRooms");
+            long totalRooms = totalRoomsNum != null ? totalRoomsNum.longValue() : 0L;
             // Remove duplicated validation using undefined roomInfo
             // (lines 98-103 have been removed)
             // Begin transaction
             try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS)) {
                 conn.setAutoCommit(false);
                 try (PreparedStatement insertBooking = conn.prepareStatement(
-                        "INSERT INTO bookings (user_id, status, hold_expires_at, total_amount, hotel_name, room_type_name, price_per_night) VALUES (?,?,?,?,?,?,?)",
+                        "INSERT INTO bookings " +
+                        "(user_id, hotel_id, owner_id, room_type_id, hotel_name, room_type_name, " +
+                        " check_in, check_out, nights, guests, price_per_night, total_amount, " +
+                        " guest_name, guest_phone, status, hold_expires_at) " +
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         Statement.RETURN_GENERATED_KEYS);
                      PreparedStatement insertNight = conn.prepareStatement(
                         "INSERT INTO booking_nights (booking_id, stay_date) VALUES (?,?) ON CONFLICT DO NOTHING");
+                     // Giải thích: UPDATE có điều kiện AND booked < total đảm bảo không bán quá số phòng.
+                     // Nếu booked đã bằng total, điều kiện sai → affected = 0 → rollback toàn bộ.
+                     // Kết hợp với thứ tự tăng dần, tránh deadlock giữa các transaction đồng thời.
+                     PreparedStatement upsertInv = conn.prepareStatement(
+                        "INSERT INTO room_inventory (room_type_id, stay_date, total, booked) " +
+                        "VALUES (?, ?, ?, 0) ON CONFLICT (room_type_id, stay_date) DO NOTHING");
                      PreparedStatement updateInv = conn.prepareStatement(
-                        "UPDATE room_inventory SET booked = booked + 1 WHERE room_type_id=? AND stay_date=? AND booked < total")) {
+                        "UPDATE room_inventory SET booked = booked + 1 " +
+                        "WHERE room_type_id=? AND stay_date=? AND booked < total")) {
                     long totalAmount = price * nights;
-                    insertBooking.setString(1, id.userId);
-                    insertBooking.setString(2, "HOLD");
-                    insertBooking.setTimestamp(3, Timestamp.from(Instant.now().plusSeconds(HOLD_SECONDS)));
-                    insertBooking.setLong(4, totalAmount);
+                    insertBooking.setLong(1, Long.parseLong(id.userId));
+                    insertBooking.setLong(2, hotelId);
+                    insertBooking.setLong(3, ownerId);
+                    insertBooking.setLong(4, roomTypeId);
                     insertBooking.setString(5, hotelName);
                     insertBooking.setString(6, roomName);
-                    insertBooking.setLong(7, price);
+                    insertBooking.setDate(7, Date.valueOf(checkIn));
+                    insertBooking.setDate(8, Date.valueOf(checkOut));
+                    insertBooking.setInt(9, (int) nights);
+                    insertBooking.setInt(10, guests);
+                    insertBooking.setLong(11, price);
+                    insertBooking.setLong(12, totalAmount);
+                    insertBooking.setString(13, guestName);
+                    insertBooking.setString(14, guestPhone);
+                    insertBooking.setString(15, "HOLD");
+                    insertBooking.setTimestamp(16, Timestamp.from(Instant.now().plusSeconds(HOLD_SECONDS)));
                     insertBooking.executeUpdate();
                     ResultSet rs = insertBooking.getGeneratedKeys();
                     if (!rs.next()) throw new SQLException("Failed to obtain booking id");
                     long bookingId = rs.getLong(1);
-                    // loop each night
+                    // loop each night theo thứ tự ngày TĂNG DẦN
                     LocalDate day = checkIn;
                     boolean anyFail = false;
                     while (!day.isEqual(checkOut)) {
+                        // Đảm bảo hàng room_inventory tồn tại (ON CONFLICT DO NOTHING)
+                        upsertInv.setLong(1, roomTypeId);
+                        upsertInv.setDate(2, Date.valueOf(day));
+                        upsertInv.setLong(3, totalRooms);
+                        upsertInv.executeUpdate();
                         // insert night record
                         insertNight.setLong(1, bookingId);
                         insertNight.setDate(2, Date.valueOf(day));
                         insertNight.executeUpdate();
-                        // update inventory
+                        // UPDATE có điều kiện booked < total đảm bảo không bán quá phòng.
+                        // Nếu affected = 0 → phòng đầy → rollback toàn bộ.
                         updateInv.setLong(1, roomTypeId);
                         updateInv.setDate(2, Date.valueOf(day));
                         int affected = updateInv.executeUpdate();
