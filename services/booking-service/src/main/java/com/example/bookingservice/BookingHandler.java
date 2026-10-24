@@ -20,7 +20,8 @@ import java.util.*;
  * - POST /bookings/{id}/confirm : bước S1 của saga — kiểm tra giữ chỗ + số dư, gửi OTP, chuyển OTP_SENT.
  * - POST /bookings/{id}/verify-otp : bước S2 của saga — kiểm tra OTP, trừ tiền idempotent,
  *   chuyển CONFIRMED (kèm bù trừ khi thiếu số dư/đổi trạng thái, và email xác nhận async).
- * - POST /bookings/{id}/cancel : CHƯA triển khai → 404 NOT_FOUND.
+ * - POST /bookings/{id}/cancel : bước S3 của saga — hoàn tiền idempotent theo mốc 14:00/48h,
+ *   nhả phòng, chuyển CANCELLED, email huỷ async.
  * - Method sai cho đường dẫn đã biết → 405 METHOD_NOT_ALLOWED.
  * Chứa thêm releaseBooking(): nhả phòng gắn với cập nhật trạng thái có điều kiện,
  * được dùng chung bởi job hết hạn (HoldSweeper) và về sau bởi cancel/compensation.
@@ -95,11 +96,12 @@ public class BookingHandler implements HttpHandler {
                 return;
             }
             if (segments.length == 2 && segments[1].equals("cancel")) {
-                // Đường dẫn đã biết nhưng chức năng chưa làm ở lượt này → 404 tiếng Việt
+                // POST /bookings/{id}/cancel — bước S3 của saga (CONFIRMED -> CANCELLED)
                 if (!method.equals("POST")) {
                     throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
                 }
-                throw new HttpException(404, "NOT_FOUND", "Chức năng này chưa được triển khai", Map.of());
+                handleCancelBooking(exchange, segments[0]);
+                return;
             }
             throw new HttpException(404, "NOT_FOUND", "Đường dẫn không tồn tại", Map.of());
         } catch (HttpException he) {
@@ -770,6 +772,153 @@ public class BookingHandler implements HttpHandler {
         // thực sự đã bị trừ, khách mất tiền mà phòng cũng mất. Client gọi lại verify
         // (pay cùng key là an toàn vì idempotent) hoặc sweeper sẽ đối soát bằng
         // GET /internal/payments/by-key để đưa booking về trạng thái đúng.
+    }
+
+    /**
+     * Gửi email HUỶ bất đồng bộ sau khi booking CANCELLED (gọi từ cancel và các
+     * luồng saga sau này). Lỗi gửi email chỉ ghi log, không ảnh hưởng kết quả.
+     */
+    static void sendCancellationEmailAsync(long bookingId, long refundAmount, String requestId) {
+        EMAIL_EXECUTOR.submit(() -> {
+            try {
+                Map<String, Object> b = loadBookingById(bookingId);
+                if (b == null) return;
+                long userId = ((Number) b.get("userId")).longValue();
+                DownstreamResponse user = new AuthClient().getUser(String.valueOf(userId), requestId);
+                if (user.status() != 200) {
+                    System.out.println("[booking] Không lấy được thông tin user " + userId
+                            + " để gửi email huỷ booking " + bookingId + " (bỏ qua)");
+                    return;
+                }
+                Map<String, Object> um = asMap(user.body(), "auth-service");
+                String email = (String) um.get("email");
+                String fullName = (String) um.get("fullName");
+                if (email == null || fullName == null) {
+                    System.out.println("[booking] auth-service thiếu email/fullName cho booking " + bookingId + " (bỏ qua)");
+                    return;
+                }
+                DownstreamResponse r = new OtpClient().notifyBookingConfirmed(
+                        "BOOKING_CANCELLED", email, fullName, b, refundAmount, requestId);
+                System.out.println("[booking] Email huỷ booking " + bookingId + ": HTTP " + r.status());
+            } catch (Exception e) {
+                System.out.println("[booking] Gửi email huỷ booking " + bookingId + " thất bại (bỏ qua): " + e.getMessage());
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // POST /bookings/{id}/cancel — bước S3 của saga (CONFIRMED -> CANCELLED)
+    // ------------------------------------------------------------------
+
+    /**
+     * Thứ tự theo hợp đồng:
+     * 404 (không tồn tại / không phải của mình) -> 409 (trạng thái khác CONFIRMED)
+     * -> 422 CANCEL_NOT_ALLOWED nếu đã qua mốc 14:00 (Asia/Ho_Chi_Minh) ngày check_in
+     * -> hoàn tiền idempotent "refund-{id}" (≥48h đến mốc: 100%, <48h: 50% làm tròn xuống)
+     * -> releaseBooking sang CANCELLED (chỉ từ CONFIRMED; thua race -> 409)
+     * -> email huỷ bất đồng bộ -> 200 {"booking":..., "refund":{amount, percent, balanceAfter}}.
+     * Kết nối DB luôn đóng trước khi gọi service khác.
+     */
+    private void handleCancelBooking(HttpExchange exchange, String idSegment) throws IOException, HttpException {
+        String requestId = (String) exchange.getAttribute("requestId");
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireGuest();
+        // Cancel không có body: đọc và bỏ qua để không để kết nối treo
+        exchange.getRequestBody().readAllBytes();
+        long bookingId;
+        try {
+            bookingId = Long.parseLong(idSegment);
+        } catch (NumberFormatException e) {
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+        long userId = Long.parseLong(id.userId);
+
+        // 1) Đọc booking bằng kết nối ngắn rồi đóng NGAY trước khi gọi mạng
+        Map<String, Object> booking = loadBookingById(bookingId);
+        if (booking == null || !String.valueOf(booking.get("userId")).equals(id.userId)) {
+            // Không tồn tại HOẶC của người khác: đều 404 để không lộ sự tồn tại
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+        if (!"CONFIRMED".equals(booking.get("status"))) {
+            throw new HttpException(409, "INVALID_STATE", "Chỉ huỷ được booking đã xác nhận", Map.of());
+        }
+        long totalAmount = ((Number) booking.get("totalAmount")).longValue();
+
+        // 2) Mốc huỷ = 14:00 (Asia/Ho_Chi_Minh) của ngày check_in.
+        //    Đã qua mốc -> 422 CANCEL_NOT_ALLOWED; còn >= 48 giờ -> hoàn 100%,
+        //    còn < 48 giờ -> hoàn 50% (làm tròn xuống bằng số nguyên).
+        ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        ZonedDateTime now = ZonedDateTime.now(zone);
+        ZonedDateTime cutoff = LocalDate.parse((String) booking.get("checkIn"))
+                .atTime(14, 0).atZone(zone);
+        if (!now.isBefore(cutoff)) {
+            throw new HttpException(422, "CANCEL_NOT_ALLOWED", "Đã quá thời điểm được huỷ (14:00 ngày nhận phòng)", Map.of());
+        }
+        long secondsToCutoff = Duration.between(now, cutoff).toSeconds();
+        int percent = secondsToCutoff >= 48L * 3600 ? 100 : 50;
+        long refundAmount = totalAmount * percent / 100;
+
+        // 3) Hoàn tiền IDEMPOTENT với key "refund-{bookingId}": một booking chỉ hoàn
+        //    đúng một lần dù huỷ được gọi lại (mạng chậm, retry). Nếu 409
+        //    IDEMPOTENCY_CONFLICT — lần huỷ trước đã hoàn với số tiền KHÁC (mốc 48h
+        //    trôi qua giữa hai lần gọi) — hỏi payment bằng getByKey lấy số tiền đã
+        //    hoàn trước đó và dùng tiếp số đó, không hoàn thêm.
+        long refundedAmount;
+        long balanceAfter;
+        if (refundAmount > 0) {
+            DownstreamResponse rf = new PaymentClient().refund(userId, refundAmount, bookingId, "refund-" + bookingId, requestId);
+            if (rf.status() == 200) {
+                Map<String, Object> rfMap = asMap(rf.body(), "payment-service");
+                refundedAmount = ((Number) rfMap.get("amount")).longValue();
+                Number balNum = (Number) rfMap.get("balanceAfter");
+                if (balNum == null) {
+                    throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi payment-service thiếu balanceAfter", Map.of());
+                }
+                balanceAfter = balNum.longValue();
+            } else if (rf.status() == 409) {
+                DownstreamResponse byKey = new PaymentClient().getPaymentByKey("refund-" + bookingId, requestId);
+                if (byKey.status() != 200) {
+                    throw new HttpException(502, "DOWNSTREAM_ERROR", "Không đối soát được giao dịch hoàn tiền", Map.of());
+                }
+                Map<String, Object> oldMap = asMap(byKey.body(), "payment-service");
+                refundedAmount = ((Number) oldMap.get("amount")).longValue();
+                Number balNum = (Number) oldMap.get("balanceAfter");
+                balanceAfter = balNum != null ? balNum.longValue() : 0;
+                // percent phản ánh tỷ lệ thực tế đã hoàn
+                percent = totalAmount > 0 ? (int) Math.round(refundedAmount * 100.0 / totalAmount) : percent;
+            } else {
+                throw new HttpException(502, "DOWNSTREAM_ERROR",
+                        "payment-service trả mã không mong đợi khi hoàn tiền: " + rf.status(), Map.of());
+            }
+        } else {
+            // Số tiền hoàn tính ra 0: bỏ qua hoàn tiền, chỉ đọc số dư để trả response
+            refundedAmount = 0;
+            DownstreamResponse wallet = new PaymentClient().getWallet(userId, requestId);
+            balanceAfter = wallet.status() == 200
+                    ? ((Number) asMap(wallet.body(), "payment-service").get("balance")).longValue() : 0;
+        }
+
+        // 4) Nhả phòng + chuyển CANCELLED (chỉ từ CONFIRMED). releaseBooking trả false
+        //    nghĩa là luồng khác đã đổi trạng thái trước (huỷ song song) -> 409;
+        //    tiền đã gọi hoàn ở trên được bảo vệ bởi idempotency (replayed, không hoàn lần 2).
+        boolean released = releaseBooking(bookingId, "CANCELLED", List.of("CONFIRMED"));
+        if (!released) {
+            throw new HttpException(409, "INVALID_STATE", "Booking đã được xử lý bởi luồng khác", Map.of());
+        }
+
+        // 5) Email huỷ bất đồng bộ kèm số tiền đã hoàn — lỗi chỉ ghi log
+        sendCancellationEmailAsync(bookingId, refundedAmount, requestId);
+
+        // 6) Trả đúng hợp đồng: booking CANCELLED + thông tin hoàn tiền
+        Map<String, Object> bookingJson = loadBookingById(bookingId);
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("booking", bookingJson);
+        Map<String, Object> refundOut = new LinkedHashMap<>();
+        refundOut.put("amount", refundedAmount);
+        refundOut.put("percent", percent);
+        refundOut.put("balanceAfter", balanceAfter);
+        resp.put("refund", refundOut);
+        Server.sendJson(exchange, 200, resp);
     }
 
     /** Parse body JSON thành Map; sai cú pháp là lỗi của service phía dưới (502). */

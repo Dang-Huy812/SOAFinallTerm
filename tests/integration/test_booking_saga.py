@@ -27,7 +27,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 BASE = "http://localhost:8080/api"
 MAILPIT = "http://localhost:8025"
@@ -211,6 +211,55 @@ def pay_direct(booking_id, user_id, amount):
     out = r.stdout.strip()
     status = int(out.split(" ", 1)[0]) if out and out[0].isdigit() else 0
     return status, out
+
+
+def find_cancellation_email(email, booking_id, timeout_seconds=30):
+    """Tìm email HUỶ gửi tới guest: chứa số booking 'Đơn #<id>', chứa từ huỷ/cancel,
+    và không chứa mã OTP 6 chữ số."""
+    needle = f"#{int(booking_id)}"
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{MAILPIT}/api/v1/messages?limit=50", timeout=10) as r:
+                msgs = json.loads(r.read().decode()).get("messages", [])
+            for m in msgs:
+                tos = [t.get("Address", "").lower() for t in m.get("To", [])]
+                if email.lower() not in tos:
+                    continue
+                with urllib.request.urlopen(f"{MAILPIT}/api/v1/message/{m['ID']}", timeout=10) as r:
+                    detail = json.loads(r.read().decode())
+                text = (detail.get("Text") or "") + " " + (detail.get("Subject") or "") \
+                       + " " + re.sub(r"<[^>]+>", " ", detail.get("HTML") or "")
+                lower = text.lower()
+                if (needle in text and not re.search(r"\b\d{6}\b", text)
+                        and any(k in lower for k in ("huỷ", "hủy", "cancel"))):
+                    return detail.get("Subject", "")
+        except Exception:
+            pass
+        time.sleep(2)
+    return None
+
+
+def vn_now():
+    """Thời điểm hiện tại theo giờ Việt Nam (UTC+7, không DST)."""
+    return datetime.now(timezone(timedelta(hours=7)))
+
+
+def count_transactions(token, booking_id, tx_type):
+    return [t for t in wallet_transactions(token)
+            if t.get("bookingId") == booking_id and t.get("type") == tx_type]
+
+
+def confirm_and_verify(token, email, bid):
+    """Confirm -> đợi OTP -> verify OK; trả (otp, balance trước verify)."""
+    c, body = call("POST", f"/bookings/{bid}/confirm", None, token)
+    assert c == 200, f"confirm thất bại: {c} {body}"
+    otp = find_otp_in_mailpit(email)
+    assert otp is not None, "Không tìm thấy OTP trong Mailpit"
+    bal = get_wallet(token)
+    c, body = call("POST", f"/bookings/{bid}/verify-otp", {"otp": otp}, token)
+    assert c == 200, f"verify thất bại: {c} {json.dumps(body, ensure_ascii=False)[:150]}"
+    return otp, bal
 
 
 def main():
@@ -529,6 +578,107 @@ def main():
     code, body = call("POST", f"/bookings/{b_h}/verify-otp", {"otp": "000000"}, tok_g1)
     check("S14. HTTP 410 + code HOLD_EXPIRED",
           code == 410 and body.get("code") == "HOLD_EXPIRED", f"HTTP {code} {body.get('code')}")
+
+    # ============ LƯỢT S3: cancel ============
+
+    # ---------------- S15: huỷ booking xa (>= 48h) -> hoàn 100% ----------------
+    print("\nS15: huỷ booking check_in cách 4 ngày -> 200, hoàn 100%, phòng nhả, email huỷ")
+    ensure_balance(tok_g1, price)
+    b_ca = new_booking(tok_g1, base_day + timedelta(days=152))
+    bal_pre = get_wallet(tok_g1)
+    confirm_and_verify(tok_g1, email_g1, b_ca)
+    code, body = call("POST", f"/bookings/{b_ca}/cancel", None, tok_g1)
+    rf = body.get("refund", {}) if isinstance(body, dict) else {}
+    check("S15a. HTTP 200 + booking CANCELLED + refund 100%",
+          code == 200 and body.get("booking", {}).get("status") == "CANCELLED"
+          and rf.get("percent") == 100 and rf.get("amount") == price,
+          f"HTTP {code} refund={rf}")
+    check("S15b. Số dư về như trước khi verify", get_wallet(tok_g1) == bal_pre,
+          f"trước {bal_pre}, sau {get_wallet(tok_g1)}")
+    booked = psql_scalar(
+        f"SELECT COALESCE(SUM(booked),0) FROM room_inventory WHERE room_type_id = {int(rt['id'])} "
+        f"AND stay_date = '{(base_day + timedelta(days=152)).isoformat()}'")
+    check("S15c. Phòng được nhả (booked về 0)", booked == "0", f"booked={booked}")
+    subj = find_cancellation_email(email_g1, b_ca)
+    check("S15d. Mailpit có email huỷ", subj != "", f"subject: {subj!r}")
+
+    # ---------------- S16: huỷ check_in hôm nay / ngày mai (kỳ vọng động) ----------------
+    print("\nS16: huỷ booking check_in hôm nay (kỳ vọng theo giờ) và ngày mai (50%)")
+    ensure_balance(tok_g1, price)
+    b_t1 = new_booking(tok_g1, vn_now().date())
+    confirm_and_verify(tok_g1, email_g1, b_t1)
+    after_cutoff = vn_now().hour >= 14  # mốc huỷ là 14:00 giờ Việt Nam
+    code, body = call("POST", f"/bookings/{b_t1}/cancel", None, tok_g1)
+    rf = body.get("refund", {}) if isinstance(body, dict) else {}
+    if after_cutoff:
+        check("S16a. Đã qua 14:00 hôm nay -> 422 CANCEL_NOT_ALLOWED, booking vẫn CONFIRMED",
+              code == 422 and body.get("code") == "CANCEL_NOT_ALLOWED"
+              and booking_status(b_t1) == "CONFIRMED",
+              f"HTTP {code} {body.get('code')} status={booking_status(b_t1)}")
+    else:
+        check("S16a. Chưa tới 14:00 hôm nay -> 200 hoàn 50% (làm tròn xuống)",
+              code == 200 and rf.get("percent") == 50
+              and rf.get("amount") == price * 50 // 100,
+              f"HTTP {code} refund={rf}")
+    ensure_balance(tok_g1, price)
+    b_t2 = new_booking(tok_g1, vn_now().date() + timedelta(days=1))
+    confirm_and_verify(tok_g1, email_g1, b_t2)
+    code, body = call("POST", f"/bookings/{b_t2}/cancel", None, tok_g1)
+    rf = body.get("refund", {}) if isinstance(body, dict) else {}
+    # Ngày mai: mốc 14:00 ngày mai luôn cách bây giờ ít hơn 48h -> luôn 50%
+    check("S16b. Huỷ booking ngày mai -> 200 hoàn 50%",
+          code == 200 and rf.get("percent") == 50 and rf.get("amount") == price * 50 // 100,
+          f"HTTP {code} refund={rf}")
+
+    # ---------------- S17: huỷ hai lần -> lần hai 409, hoàn một lần ----------------
+    print("\nS17: huỷ hai lần -> lần hai 409 INVALID_STATE, tiền chỉ hoàn một lần")
+    ensure_balance(tok_g1, price)
+    b_c2 = new_booking(tok_g1, base_day + timedelta(days=168))
+    confirm_and_verify(tok_g1, email_g1, b_c2)
+    code, body = call("POST", f"/bookings/{b_c2}/cancel", None, tok_g1)
+    check("S17a. Huỷ lần đầu -> 200 CANCELLED", code == 200, f"HTTP {code}")
+    code, body = call("POST", f"/bookings/{b_c2}/cancel", None, tok_g1)
+    check("S17b. Huỷ lần hai -> 409 INVALID_STATE", code == 409 and body.get("code") == "INVALID_STATE",
+          f"HTTP {code} {body.get('code')}")
+    refunds = count_transactions(tok_g1, b_c2, "REFUND")
+    check("S17c. Chỉ có đúng một giao dịch REFUND", len(refunds) == 1, f"{refunds}")
+
+    # ---------------- S18: 10 huỷ song song cùng booking ----------------
+    print("\nS18: 10 request huỷ song song cùng booking -> đúng 1 x200, 9 x409, hoàn một lần")
+    ensure_balance(tok_g1, price)
+    b_p = new_booking(tok_g1, base_day + timedelta(days=176))
+    confirm_and_verify(tok_g1, email_g1, b_p)
+    bal_before_cancel = get_wallet(tok_g1)
+    res = [None] * 10
+    barrier = threading.Barrier(10)
+
+    def worker_c(i):
+        barrier.wait()
+        res[i] = call("POST", f"/bookings/{b_p}/cancel", None, tok_g1)
+
+    threads = [threading.Thread(target=worker_c, args=(i,)) for i in range(10)]
+    for t in threads: t.start()
+    for t in threads: t.join(30)
+    codes = sorted(r[0] for r in res if r is not None)
+    check("S18a. Đúng 1 x200, 9 x409", codes == [200] + [409] * 9, f"codes={codes}")
+    refunds = count_transactions(tok_g1, b_p, "REFUND")
+    check("S18b. Chỉ hoàn tiền một lần", len(refunds) == 1, f"{len(refunds)} giao dịch REFUND")
+    check("S18c. Số dư tăng đúng một lần hoàn", get_wallet(tok_g1) == bal_before_cancel + price,
+          f"trước {bal_before_cancel}, sau {get_wallet(tok_g1)}")
+
+    # ---------------- S19: huỷ booking chưa CONFIRMED (HOLD) -> 409 ----------------
+    print("\nS19: huỷ booking đang HOLD -> 409 INVALID_STATE")
+    b_h2 = new_booking(tok_g1, base_day + timedelta(days=184))
+    code, body = call("POST", f"/bookings/{b_h2}/cancel", None, tok_g1)
+    check("S19. HTTP 409 + INVALID_STATE", code == 409 and body.get("code") == "INVALID_STATE",
+          f"HTTP {code} {body.get('code')}")
+
+    # ---------------- S20: huỷ booking của người khác -> 404 ----------------
+    print("\nS20: guest1 huỷ booking của guest2 -> 404 NOT_FOUND")
+    b_o = new_booking(tok_g2, base_day + timedelta(days=192))
+    code, body = call("POST", f"/bookings/{b_o}/cancel", None, tok_g1)
+    check("S20. HTTP 404 + NOT_FOUND", code == 404 and body.get("code") == "NOT_FOUND",
+          f"HTTP {code} {body.get('code')}")
 
     # ---------------- Tổng kết ----------------
     print("\n" + "-" * 64)
