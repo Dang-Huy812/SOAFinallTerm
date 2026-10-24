@@ -289,9 +289,22 @@ def main():
     price = rt["pricePerNight"]
 
     def new_booking(token, ci: date, nights=1):
+        # Các booking CONFIRMED của những lần chạy trước giữ phòng vĩnh viễn nên
+        # ngày gốc có thể đã hết phòng: dịch cửa sổ từng bước 8 ngày tới khi sạch
+        start = ci
+        for _ in range(200):
+            end = start + timedelta(days=nights - 1)
+            booked = psql_scalar(
+                f"SELECT COALESCE(MAX(booked),0) FROM room_inventory WHERE room_type_id = {int(rt['id'])} "
+                f"AND stay_date BETWEEN '{start.isoformat()}' AND '{end.isoformat()}'")
+            if booked in ("0", ""):
+                break
+            start = start + timedelta(days=8)
+        else:
+            raise RuntimeError("Không tìm được cửa sổ ngày sạch sau 200 lần dịch")
         code, body = call("POST", "/bookings", {
-            "roomTypeId": rt["id"], "checkIn": ci.isoformat(),
-            "checkOut": (ci + timedelta(days=nights)).isoformat(),
+            "roomTypeId": rt["id"], "checkIn": start.isoformat(),
+            "checkOut": (start + timedelta(days=nights)).isoformat(),
             "guests": 1, "guestName": "Nguyen Test", "guestPhone": "0901234567",
         }, token)
         assert code == 201, f"Tạo booking thất bại: {code} {body}"

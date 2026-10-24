@@ -30,11 +30,19 @@ public class Identity {
     }
 
     /**
+     * Kiểm tra role khớp đúng giá trị mong muốn (GUEST/PARTNER/ADMIN),
+     * sai quyền ném HttpException 403.
+     */
+    public void requireRole(String expected) throws HttpException {
+        if (!expected.equalsIgnoreCase(this.role)) {
+            throw new HttpException(403, "FORBIDDEN", "Quyền không đủ (cần " + expected + ")", Map.of());
+        }
+    }
+
+    /**
      * Kiểm tra rằng role là GUEST, nếu không sẽ ném HttpException 403.
      */
     public void requireGuest() throws HttpException {
-        if (!"GUEST".equalsIgnoreCase(this.role)) {
-            throw new HttpException(403, "FORBIDDEN", "Quyền không đủ (cần GUEST)", Map.of());
-        }
+        requireRole("GUEST");
     }
 }

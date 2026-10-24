@@ -22,6 +22,9 @@ import java.util.*;
  *   chuyển CONFIRMED (kèm bù trừ khi thiếu số dư/đổi trạng thái, và email xác nhận async).
  * - POST /bookings/{id}/cancel : bước S3 của saga — hoàn tiền idempotent theo mốc 14:00/48h,
  *   nhả phòng, chuyển CANCELLED, email huỷ async.
+ * - GET  /partner/hotels/{id}/bookings : PARTNER chủ sở hữu xem booking của khách sạn mình
+ *   (kiểm tra quyền qua hotel-service /internal/hotels/{id}).
+ * - GET  /admin/bookings : ADMIN xem mọi booking (lọc status, hotelId).
  * - Method sai cho đường dẫn đã biết → 405 METHOD_NOT_ALLOWED.
  * Chứa thêm releaseBooking(): nhả phòng gắn với cập nhật trạng thái có điều kiện,
  * được dùng chung bởi job hết hạn (HoldSweeper) và về sau bởi cancel/compensation.
@@ -54,6 +57,24 @@ public class BookingHandler implements HttpHandler {
         String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
         String path = exchange.getRequestURI().getPath();
         try {
+            // GET /admin/bookings — ADMIN xem mọi booking (lọc status, hotelId)
+            if (path.equals("/admin/bookings")) {
+                if (!method.equals("GET")) {
+                    throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
+                }
+                handleAdminBookings(exchange);
+                return;
+            }
+            // GET /partner/hotels/{id}/bookings — PARTNER xem booking của khách sạn mình
+            if (path.startsWith("/partner/hotels/") && path.endsWith("/bookings")) {
+                if (!method.equals("GET")) {
+                    throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
+                }
+                String hotelIdSegment = path.substring("/partner/hotels/".length(),
+                        path.length() - "/bookings".length());
+                handlePartnerBookings(exchange, hotelIdSegment);
+                return;
+            }
             // Chỉ chấp nhận /bookings hoặc /bookings/... (context "/bookings" cũng khớp
             // các đường lạ như /bookingsXXX, các đường đó trả 404)
             if (!path.equals("/bookings") && !path.startsWith("/bookings/")) {
@@ -948,6 +969,137 @@ public class BookingHandler implements HttpHandler {
             }
         } catch (Exception ignore) {}
         return new HttpException(502, "DOWNSTREAM_ERROR", fallbackMessage, Map.of());
+    }
+
+    // ------------------------------------------------------------------
+    // GET /partner/hotels/{id}/bookings — booking của khách sạn (PARTNER)
+    // ------------------------------------------------------------------
+
+    /**
+     * Chỉ PARTNER (role khác -> 403). Gọi hotel-service GET /internal/hotels/{id}:
+     * 404 -> 404 NOT_FOUND; ownerId != X-User-Id -> 403 FORBIDDEN (kiểm tra 2 lớp:
+     * đúng role VÀ đúng chủ sở hữu). Trả booking của hotel_id, lọc status tuỳ chọn
+     * (giá trị sai -> 400), mới nhất trước, tối đa 500 dòng.
+     */
+    private void handlePartnerBookings(HttpExchange exchange, String idSegment) throws IOException, HttpException {
+        String requestId = (String) exchange.getAttribute("requestId");
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireRole("PARTNER");
+        long hotelId;
+        try {
+            hotelId = Long.parseLong(idSegment);
+        } catch (NumberFormatException e) {
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy khách sạn", Map.of());
+        }
+        String statusFilter = statusFilterFrom(exchange);
+
+        // Kiểm tra quyền sở hữu qua hotel-service (kết nối DB chưa mở — không giữ DB chờ mạng)
+        String hotelJson = new HotelClient().getHotel(String.valueOf(hotelId), requestId);
+        Map<String, Object> hotelMap = asMap(hotelJson, "hotel-service");
+        Number ownerIdNum = (Number) hotelMap.get("ownerId");
+        if (ownerIdNum == null) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service thiếu ownerId", Map.of());
+        }
+        if (ownerIdNum.longValue() != Long.parseLong(id.userId)) {
+            throw new HttpException(403, "FORBIDDEN", "Bạn không phải chủ sở hữu khách sạn này", Map.of());
+        }
+
+        final long hid = hotelId;
+        sendBookingsQuery(exchange, "hotel_id = ?", ps -> ps.setLong(1, hid),
+                statusFilter, ps -> { if (statusFilter != null) ps.setString(2, statusFilter); });
+    }
+
+    // ------------------------------------------------------------------
+    // GET /admin/bookings — mọi booking (ADMIN)
+    // ------------------------------------------------------------------
+
+    /** ADMIN xem mọi booking; lọc status và hotelId tuỳ chọn (hotelId sai kiểu -> 400). */
+    private void handleAdminBookings(HttpExchange exchange) throws IOException, HttpException {
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireRole("ADMIN");
+        String statusFilter = statusFilterFrom(exchange);
+
+        // hotelId tuỳ chọn: phải là số nguyên, sai kiểu là 400
+        Long hotelIdFilter = null;
+        String query = exchange.getRequestURI().getRawQuery();
+        if (query != null && !query.isBlank()) {
+            for (String part : query.split("&")) {
+                int eq = part.indexOf('=');
+                String key = eq < 0 ? part : part.substring(0, eq);
+                String value = eq < 0 ? "" : part.substring(eq + 1);
+                if (key.equals("hotelId") && !value.isBlank()) {
+                    try {
+                        hotelIdFilter = Long.parseLong(value);
+                    } catch (NumberFormatException e) {
+                        throw new HttpException(400, "VALIDATION_ERROR", "hotelId phải là số nguyên", Map.of());
+                    }
+                }
+            }
+        }
+        final Long hotelId = hotelIdFilter;
+        if (hotelId != null) {
+            sendBookingsQuery(exchange, "hotel_id = ?", ps -> ps.setLong(1, hotelId),
+                    statusFilter, ps -> { if (statusFilter != null) ps.setString(2, statusFilter); });
+        } else {
+            // Không lọc theo hotelId: điều kiện trung tính, không bind tham số hotel
+            sendBookingsQuery(exchange, "1=1", ps -> {},
+                    statusFilter, ps -> { if (statusFilter != null) ps.setString(2, statusFilter); });
+        }
+    }
+
+    /**
+     * Chạy truy vấn booking chung cho partner/admin: WHERE <điều kiện> [AND status = ?]
+     * ORDER BY created_at DESC, id DESC LIMIT 500, trả {"items": [Booking]}.
+     */
+    /** Functional interface cho lambda bind tham số, cho phép ném SQLException. */
+    @FunctionalInterface
+    private interface SqlBinder {
+        void bind(PreparedStatement ps) throws SQLException;
+    }
+
+    private void sendBookingsQuery(HttpExchange exchange, String condSql,
+                                   SqlBinder bindCond, String statusFilter, SqlBinder bindStatus)
+            throws IOException, HttpException {
+        List<Map<String, Object>> items = new ArrayList<>();
+        String sql = "SELECT * FROM bookings WHERE " + condSql
+                + (statusFilter != null ? " AND status = ?" : "")
+                + " ORDER BY created_at DESC, id DESC LIMIT 500";
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            bindCond.bind(ps);
+            if (statusFilter != null) bindStatus.bind(ps);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    items.add(mapBooking(rs));
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi đọc danh sách booking", e);
+        }
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("items", items);
+        Server.sendJson(exchange, 200, resp);
+    }
+
+    /** Đọc tham số ?status= và kiểm tra giá trị; sai giá trị -> 400 VALIDATION_ERROR. */
+    private static String statusFilterFrom(HttpExchange exchange) throws HttpException {
+        String query = exchange.getRequestURI().getRawQuery();
+        String statusFilter = null;
+        if (query != null && !query.isBlank()) {
+            for (String part : query.split("&")) {
+                int eq = part.indexOf('=');
+                String key = eq < 0 ? part : part.substring(0, eq);
+                String value = eq < 0 ? "" : part.substring(eq + 1);
+                if (key.equals("status")) {
+                    statusFilter = value;
+                }
+            }
+        }
+        if (statusFilter != null && !VALID_STATUSES.contains(statusFilter)) {
+            throw new HttpException(400, "VALIDATION_ERROR",
+                    "status không hợp lệ (HOLD, OTP_SENT, CONFIRMED, CANCELLED, EXPIRED, FAILED)", Map.of());
+        }
+        return statusFilter;
     }
 
     /**

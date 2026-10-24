@@ -99,6 +99,38 @@ def query_inventory(room_type_id, start: date, end: date):
     return inv
 
 
+def psql_scalar(sql):
+    cmd = [
+        "docker", "compose", "exec", "-T", "postgres",
+        "psql", "-U", "booking_user", "-d", "booking_db", "-t", "-A", "-c", sql,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    if result.returncode != 0:
+        raise RuntimeError(f"psql error: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def find_clean_start(room_type_id, wanted: date, nights_needed: int, max_shifts=200):
+    """Tìm ngày bắt đầu cửa sổ 'sạch' bắt đầu từ `wanted`: mọi đêm trong
+    [start, start + nights_needed) đều booked = 0 hoặc chưa có hàng tồn kho.
+    Các test khác (saga, sweeper...) cũng tạo booking trong cùng DB và booking
+    CONFIRMED giữ phòng vĩnh viễn, nên nếu cửa sổ gốc còn booking cũ thì dịch
+    theo bước 8 ngày (giống bước nhảy giữa các kịch bản) tới khi sạch.
+    """
+    start = wanted
+    for _ in range(max_shifts):
+        end = start + timedelta(days=nights_needed - 1)
+        booked = psql_scalar(
+            f"SELECT COALESCE(MAX(booked),0) FROM room_inventory "
+            f"WHERE room_type_id={room_type_id} "
+            f"AND stay_date BETWEEN '{start.isoformat()}' AND '{end.isoformat()}'"
+        )
+        if booked in ("0", ""):
+            return start
+        start = start + timedelta(days=8)
+    raise RuntimeError("Không tìm được cửa sổ ngày sạch sau 200 lần dịch")
+
+
 def make_booking_payload(room_type_id, checkin: date, checkout: date, guests=1):
     return {
         "guestName": "Test Khach",
@@ -143,6 +175,7 @@ def window(base: date, scenario_index: int, round_index: int = 0):
 # ---------------------------------------------------------------------------
 
 def run_scenario_A(label, room_type_id, tokens, check_in: date, nights=1):
+    check_in = find_clean_start(room_type_id, check_in, nights)
     check_out = check_in + timedelta(days=nights)
     results = [None] * 20
     barrier = threading.Barrier(20)
@@ -198,6 +231,8 @@ def run_scenario_B(room_type_id, tokens, base: date):
     all_pass = True
     for round_idx in range(10):
         w = window(base, scenario_index=1, round_index=round_idx)
+        # Cần 4 đêm D..D+3 đều sạch (X chiếm D..D+2, Y chiếm D+1..D+3)
+        w = find_clean_start(room_type_id, w, 4)
         # X: checkIn=D, checkOut=D+3  → đêm D, D+1, D+2
         # Y: checkIn=D+1, checkOut=D+4 → đêm D+1, D+2, D+3
         ci_x = w
@@ -274,6 +309,8 @@ def run_scenario_B(room_type_id, tokens, base: date):
 
 def run_scenario_C(room_type_id, tokens, base: date):
     w = window(base, scenario_index=2)
+    # Cần 3 đêm D+1..D+3 sạch (đặt trước D+2 rồi booking 3 đêm phải 409)
+    w = find_clean_start(room_type_id, w + timedelta(days=1), 3) - timedelta(days=1)
     # D = w, đặt trước đêm D+2
     ci_single = w + timedelta(days=2)
     co_single = w + timedelta(days=3)

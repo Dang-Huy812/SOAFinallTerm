@@ -34,7 +34,11 @@ public class Server {
         int port = Integer.parseInt(System.getenv().getOrDefault("PORT", String.valueOf(DEFAULT_PORT)));
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/health", new HealthHandler());
-        server.createContext("/bookings", new BookingHandler());
+        // Một handler duy nhất cho /bookings*, /partner/hotels/{id}/bookings, /admin/bookings
+        BookingHandler bookingHandler = new BookingHandler();
+        server.createContext("/bookings", bookingHandler);
+        server.createContext("/partner", bookingHandler);
+        server.createContext("/admin", bookingHandler);
         server.createContext("/internal", new InternalAvailabilityHandler());
         // Catch‑all context for unknown paths
         server.createContext("/", new NotFoundHandler());

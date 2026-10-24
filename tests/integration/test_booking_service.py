@@ -22,7 +22,7 @@ GET /bookings và GET /bookings/{id}:
 14. GET /api/bookings thiếu token -> 401
 15. partner1 GET /api/bookings -> 403 FORBIDDEN (role không phải GUEST)
 16. PUT /api/bookings -> 405 METHOD_NOT_ALLOWED
-17. POST /api/bookings/{id}/confirm -> 404 (chưa triển khai ở lượt này)
+17. POST /api/bookings/{id}/confirm -> 200, booking chuyển OTP_SENT (đã triển khai lượt S1)
 """
 
 import json
@@ -137,6 +137,7 @@ def main():
     check(1, "guest1 tạo booking hợp lệ -> 201 HOLD", code == 201 and body.get("status") == "HOLD",
           f"HTTP {code} {body.get('code','')}")
     booking_id = body.get("id") if code == 201 else None
+    booking_created = body if code == 201 else None
 
     # 409 cần phòng chỉ còn đúng 1 suất: chọn riêng loại phòng totalRooms = 1,
     # đặt lần 1 chiếm suất duy nhất (201), lần 2 phải 409
@@ -225,11 +226,22 @@ def main():
           code == 405 and body.get("code") == "METHOD_NOT_ALLOWED", f"HTTP {code} {body.get('code','')}")
 
     if booking_id:
+        # Confirm kiểm tra số dư: các vòng test trước có thể đã tiêu ví guest1,
+        # nạp thêm nếu số dư không đủ cho booking này (giữ test độc lập state)
         code, body = request("POST", f"/api/bookings/{booking_id}/confirm", token=tok1)
-        check(17, "POST /bookings/{id}/confirm -> 404 (chưa triển khai)",
-              code == 404 and body.get("code") == "NOT_FOUND", f"HTTP {code} {body.get('code','')}")
+        if code == 422 and body.get("code") == "INSUFFICIENT_BALANCE":
+            code, w = request("GET", "/api/wallet", token=tok1)
+            balance = w.get("balance", 0) if isinstance(w, dict) else 0
+            need = booking_created.get("totalAmount", 0) if isinstance(booking_created, dict) else 0
+            if balance < need:
+                request("POST", "/api/wallet/topup", token=tok1,
+                        payload={"amount": need - balance + 1000000})
+            code, body = request("POST", f"/api/bookings/{booking_id}/confirm", token=tok1)
+        bk = body.get("booking", {}) if isinstance(body, dict) else {}
+        check(17, "POST /bookings/{id}/confirm -> 200, booking chuyển OTP_SENT",
+              code == 200 and bk.get("status") == "OTP_SENT", f"HTTP {code} {body.get('code','')}")
     else:
-        check(17, "POST /bookings/{id}/confirm -> 404 (chưa triển khai)", False, "không có booking để test")
+        check(17, "POST /bookings/{id}/confirm -> 200, booking chuyển OTP_SENT", False, "không có booking để test")
 
     # ---------- Tổng kết ----------
     print(f"\n{'─'*50}")

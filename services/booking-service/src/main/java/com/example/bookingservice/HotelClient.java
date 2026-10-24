@@ -65,4 +65,35 @@ public class HotelClient {
             throw new HttpException(503, "SERVICE_UNAVAILABLE", "Không thể kết nối tới hotel-service", Map.of());
         }
     }
+
+    /**
+     * Gọi GET /internal/hotels/{id} — owner_id, status của khách sạn
+     * (dùng để kiểm tra quyền sở hữu cho GET /partner/hotels/{id}/bookings).
+     * @return JSON body; 404 -> HttpException 404 NOT_FOUND; lỗi khác -> 502; mạng -> 503.
+     */
+    public String getHotel(String id, String requestId) throws HttpException {
+        try {
+            String url = hotelUrl + "/internal/hotels/" + id;
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .timeout(Duration.ofSeconds(5))
+                    .GET()
+                    .header("X-Internal-Key", internalKey)
+                    .header("X-Request-ID", requestId)
+                    .build();
+            HttpResponse<String> resp = client.send(request, HttpResponse.BodyHandlers.ofString());
+            int sc = resp.statusCode();
+            if (sc == 200) {
+                return resp.body();
+            } else if (sc == 404) {
+                throw new HttpException(404, "NOT_FOUND", "Không tìm thấy khách sạn", Map.of());
+            } else {
+                throw new HttpException(502, "DOWNSTREAM_ERROR", "Lỗi máy chủ downstream", Map.of());
+            }
+        } catch (java.net.http.HttpTimeoutException e) {
+            throw new HttpException(503, "SERVICE_UNAVAILABLE", "Timeout khi gọi hotel-service", Map.of());
+        } catch (java.io.IOException | InterruptedException e) {
+            throw new HttpException(503, "SERVICE_UNAVAILABLE", "Không thể kết nối tới hotel-service", Map.of());
+        }
+    }
 }
