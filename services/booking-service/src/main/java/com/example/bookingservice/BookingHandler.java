@@ -18,7 +18,9 @@ import java.util.*;
  * - GET  /bookings            : danh sách booking của chính người dùng (role GUEST), mới nhất trước.
  * - GET  /bookings/{id}       : chi tiết booking của chính người dùng; của người khác/không có/id sai → 404.
  * - POST /bookings/{id}/confirm : bước S1 của saga — kiểm tra giữ chỗ + số dư, gửi OTP, chuyển OTP_SENT.
- * - POST /bookings/{id}/verify-otp | cancel : CHƯA triển khai → 404 NOT_FOUND.
+ * - POST /bookings/{id}/verify-otp : bước S2 của saga — kiểm tra OTP, trừ tiền idempotent,
+ *   chuyển CONFIRMED (kèm bù trừ khi thiếu số dư/đổi trạng thái, và email xác nhận async).
+ * - POST /bookings/{id}/cancel : CHƯA triển khai → 404 NOT_FOUND.
  * - Method sai cho đường dẫn đã biết → 405 METHOD_NOT_ALLOWED.
  * Chứa thêm releaseBooking(): nhả phòng gắn với cập nhật trạng thái có điều kiện,
  * được dùng chung bởi job hết hạn (HoldSweeper) và về sau bởi cancel/compensation.
@@ -84,8 +86,15 @@ public class BookingHandler implements HttpHandler {
                 handleConfirmBooking(exchange, segments[0]);
                 return;
             }
-            if (segments.length == 2
-                    && (segments[1].equals("verify-otp") || segments[1].equals("cancel"))) {
+            if (segments.length == 2 && segments[1].equals("verify-otp")) {
+                // POST /bookings/{id}/verify-otp — bước S2 của saga (OTP_SENT -> CONFIRMED)
+                if (!method.equals("POST")) {
+                    throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
+                }
+                handleVerifyOtpBooking(exchange, segments[0]);
+                return;
+            }
+            if (segments.length == 2 && segments[1].equals("cancel")) {
                 // Đường dẫn đã biết nhưng chức năng chưa làm ở lượt này → 404 tiếng Việt
                 if (!method.equals("POST")) {
                     throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
@@ -548,6 +557,219 @@ public class BookingHandler implements HttpHandler {
         otpOut.put("sentTo", sentTo);
         resp.put("otp", otpOut);
         Server.sendJson(exchange, 200, resp);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /bookings/{id}/verify-otp — bước S2 của saga (OTP_SENT -> CONFIRMED)
+    // ------------------------------------------------------------------
+
+    /** Executor riêng cho email xác nhận: gửi nền, không chặn luồng HTTP hay sweeper. */
+    private static final java.util.concurrent.ExecutorService EMAIL_EXECUTOR =
+            java.util.concurrent.Executors.newCachedThreadPool(r -> {
+                Thread t = new Thread(r, "email-notify");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /**
+     * Gửi email xác nhận BẤT ĐỒNG BỘ sau khi booking CONFIRMED (gọi từ verify-otp
+     * và từ HoldSweeper khi đối soát). Lỗi gửi email chỉ ghi log, KHÔNG ảnh hưởng
+     * kết quả giao dịch: tiền đã trừ, phòng đã giữ — hợp đồng quy định rõ điều này.
+     */
+    static void sendConfirmationEmailAsync(long bookingId, String requestId) {
+        EMAIL_EXECUTOR.submit(() -> {
+            try {
+                Map<String, Object> b = loadBookingById(bookingId);
+                if (b == null) return;
+                long userId = ((Number) b.get("userId")).longValue();
+                DownstreamResponse user = new AuthClient().getUser(String.valueOf(userId), requestId);
+                if (user.status() != 200) {
+                    System.out.println("[booking] Không lấy được thông tin user " + userId
+                            + " để gửi email xác nhận booking " + bookingId + " (bỏ qua)");
+                    return;
+                }
+                Map<String, Object> um = asMap(user.body(), "auth-service");
+                String email = (String) um.get("email");
+                String fullName = (String) um.get("fullName");
+                if (email == null || fullName == null) {
+                    System.out.println("[booking] auth-service thiếu email/fullName cho booking " + bookingId + " (bỏ qua)");
+                    return;
+                }
+                DownstreamResponse r = new OtpClient().notifyBookingConfirmed(
+                        "BOOKING_CONFIRMED", email, fullName, b, null, requestId);
+                System.out.println("[booking] Email xác nhận booking " + bookingId + ": HTTP " + r.status());
+            } catch (Exception e) {
+                // Lỗi email KHÔNG làm hỏng giao dịch, chỉ ghi log
+                System.out.println("[booking] Gửi email xác nhận booking " + bookingId + " thất bại (bỏ qua): " + e.getMessage());
+            }
+        });
+    }
+
+    /** Nạp booking theo id (kết nối mở-đóng gọn trong hàm); trả null nếu không tồn tại. */
+    static Map<String, Object> loadBookingById(long bookingId) {
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement("SELECT * FROM bookings WHERE id = ?")) {
+            ps.setLong(1, bookingId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? mapBooking(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi đọc booking", e);
+        }
+    }
+
+    /**
+     * Thứ tự xử lý theo hợp đồng:
+     * 404 (không tồn tại/không phải của mình) -> 400 (otp không đúng 6 chữ số)
+     * -> 409 (trạng thái khác OTP_SENT) -> 410 (giữ chỗ hết hạn)
+     * -> kiểm tra OTP (chuyển nguyên 400/410/429 từ otp-service)
+     * -> gia hạn giữ chỗ chống job hết hạn -> trừ tiền idempotent "pay-{id}"
+     * -> CONFIRMED (+ email async) hoặc bù trừ (refund khi thua race, FAILED khi thiếu số dư).
+     * Lỗi mạng khi trừ tiền KHÔNG được coi là thất bại — trả 503, đối soát sau.
+     */
+    private void handleVerifyOtpBooking(HttpExchange exchange, String idSegment) throws IOException, HttpException {
+        String requestId = (String) exchange.getAttribute("requestId");
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireGuest();
+        long bookingId;
+        try {
+            bookingId = Long.parseLong(idSegment);
+        } catch (NumberFormatException e) {
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+        long userId = Long.parseLong(id.userId);
+
+        // 1) Đọc booking bằng kết nối ngắn rồi đóng NGAY trước khi gọi mạng
+        Map<String, Object> booking = loadBookingById(bookingId);
+        if (booking == null || !String.valueOf(booking.get("userId")).equals(id.userId)) {
+            // Không tồn tại HOẶC của người khác: đều 404 để không lộ sự tồn tại
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+
+        // 2) Body {"otp": "123456"} — thiếu/sai kiểu/không đúng 6 chữ số là 400
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        Object parsed;
+        try {
+            parsed = Json.parse(body);
+        } catch (Exception pe) {
+            throw new HttpException(400, "VALIDATION_ERROR", "Body không phải JSON hợp lệ", Map.of());
+        }
+        String otp;
+        if (parsed instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> json = (Map<String, Object>) parsed;
+            otp = json.get("otp") instanceof String s ? s : null;
+        } else {
+            otp = null;
+        }
+        if (otp == null || !otp.matches("\\d{6}")) {
+            throw new HttpException(400, "VALIDATION_ERROR", "otp phải là chuỗi 6 chữ số", Map.of());
+        }
+
+        // 3) Trạng thái: chỉ OTP_SENT được verify (HOLD là chưa confirm → 409)
+        String status = (String) booking.get("status");
+        if (!"OTP_SENT".equals(status)) {
+            throw new HttpException(409, "INVALID_STATE", "Booking không ở trạng thái chờ OTP", Map.of());
+        }
+
+        // 4) Hết hạn giữ chỗ -> 410. KHÔNG nhả phòng ở đây: sweeper sẽ ĐỐI SOÁT với
+        //    payment trước khi expire (có thể tiền đã trừ mà booking kẹt OTP_SENT).
+        String holdExpiresStr = (String) booking.get("holdExpiresAt");
+        if (holdExpiresStr != null && Instant.parse(holdExpiresStr).isBefore(Instant.now())) {
+            throw new HttpException(410, "HOLD_EXPIRED", "Giữ chỗ đã hết hạn", Map.of());
+        }
+        long totalAmount = ((Number) booking.get("totalAmount")).longValue();
+
+        // 5) Kiểm tra OTP: 400 OTP_INVALID (kèm details.remainingAttempts),
+        //    410 OTP_EXPIRED, 429 OTP_LOCKED được chuyển NGUYÊN từ otp-service.
+        //    Lỗi mạng/timeout -> InternalClient ném 503, không đổi trạng thái.
+        DownstreamResponse verify = new OtpClient().verifyOtp(bookingId, otp, requestId);
+        if (verify.status() != 200) throw downstreamError(verify, "otp-service trả lỗi");
+
+        // 6) BẢO VỆ CHỐNG JOB HẾT HẠN: ngay sau khi OTP đúng, gia hạn giữ chỗ thêm
+        //    ít nhất 2 phút. VÌ SAO CẦN: job quét có thể thấy booking OTP_SENT quá hạn
+        //    và chuyển EXPIRED + NHẢ PHÒNG đúng lúc ta đang gọi payment trừ tiền —
+        //    kết quả là booking CONFIRMED (đã trừ tiền) nhưng phòng lại trống và có thể
+        //    bị bán cho người khác. Chỉ gia hạn khi còn OTP_SENT và chưa hết hạn;
+        //    0 dòng nghĩa là job đã xử lý xong booking này — trả 410.
+        int extended;
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE bookings SET hold_expires_at = GREATEST(hold_expires_at, now() + interval '2 minutes') " +
+                     "WHERE id = ? AND status = 'OTP_SENT' AND hold_expires_at > now()")) {
+            ps.setLong(1, bookingId);
+            extended = ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi gia hạn giữ chỗ", e);
+        }
+        if (extended == 0) {
+            throw new HttpException(410, "HOLD_EXPIRED", "Giữ chỗ đã hết hạn", Map.of());
+        }
+
+        // 7) Trừ tiền IDEMPOTENT: VÌ SAO DÙNG key "pay-{bookingId}" — mỗi booking chỉ có
+        //    đúng một key nên dù pay được gọi lại bao nhiêu lần (mạng chậm, client retry,
+        //    sweeper đối soát) payment-service cũng chỉ trừ đúng MỘT lần và trả lại
+        //    kết quả cũ với replayed=true; không bao giờ trừ hai lần cho một booking.
+        DownstreamResponse pay = new PaymentClient().pay(userId, totalAmount, bookingId, "pay-" + bookingId, requestId);
+        if (pay.status() == 200) {
+            Map<String, Object> payMap = asMap(pay.body(), "payment-service");
+            Number txNum = (Number) payMap.get("transactionId");
+            Number amountNum = (Number) payMap.get("amount");
+            Number balanceNum = (Number) payMap.get("balanceAfter");
+            if (txNum == null || amountNum == null || balanceNum == null) {
+                throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi payment-service thiếu trường giao dịch", Map.of());
+            }
+            // Chuyển sang CONFIRMED có điều kiện: chỉ khi vẫn còn OTP_SENT (chống race
+            // với job hết hạn hoặc một verify song song khác)
+            int updated;
+            try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+                 PreparedStatement ps = conn.prepareStatement(
+                         "UPDATE bookings SET status = 'CONFIRMED', updated_at = now() " +
+                         "WHERE id = ? AND status = 'OTP_SENT'")) {
+                ps.setLong(1, bookingId);
+                updated = ps.executeUpdate();
+            } catch (SQLException e) {
+                throw new RuntimeException("Lỗi DB khi chuyển CONFIRMED", e);
+            }
+            if (updated == 0) {
+                // Thua race: ai đó đã đổi trạng thái (job expire / verify song song)
+                // trong lúc ta trừ tiền — tiền vừa trừ là THỪA, hoàn lại ngay bằng
+                // refund cùng quy ước idempotent "refund-{bookingId}".
+                try {
+                    new PaymentClient().refund(userId, totalAmount, bookingId, "refund-" + bookingId, requestId);
+                } catch (Exception re) {
+                    System.out.println("[booking] Refund bù trừ booking " + bookingId + " lỗi (sweeper sẽ đối soát): " + re.getMessage());
+                }
+                throw new HttpException(409, "INVALID_STATE", "Booking không còn ở trạng thái chờ OTP", Map.of());
+            }
+            // Gửi email xác nhận bất đồng bộ — lỗi email không ảnh hưởng kết quả
+            sendConfirmationEmailAsync(bookingId, requestId);
+            Map<String, Object> bookingJson = loadBookingById(bookingId);
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("booking", bookingJson);
+            Map<String, Object> paymentOut = new LinkedHashMap<>();
+            paymentOut.put("transactionId", txNum.longValue());
+            paymentOut.put("amount", amountNum.longValue());
+            paymentOut.put("balanceAfter", balanceNum.longValue());
+            resp.put("payment", paymentOut);
+            Server.sendJson(exchange, 200, resp);
+        } else if (pay.status() == 422) {
+            // Không đủ số dư: BÙ TRỪ — booking về FAILED và NHẢ PHÒNG ngay
+            // (releaseBooking chỉ nhả đúng một lần nhờ UPDATE có điều kiện)
+            releaseBooking(bookingId, "FAILED", List.of("OTP_SENT"));
+            throw new HttpException(422, "INSUFFICIENT_BALANCE", "Số dư không đủ để thanh toán", Map.of());
+        } else {
+            // Mã không lường trước từ payment-service
+            throw new HttpException(502, "DOWNSTREAM_ERROR",
+                    "payment-service trả mã không mong đợi: " + pay.status(), Map.of());
+        }
+        // Lưu ý: HttpException 503 SERVICE_UNAVAILABLE từ PaymentClient.pay (timeout,
+        // mất kết nối) được NÉM NGUYÊN VẸN lên handler cha — không bù trừ, không đổi
+        // trạng thái. VÌ SAO LỖI MẠNG KHÔNG PHẢI THẤT BẠI: khi timeout ta KHÔNG biết
+        // tiền đã trừ hay chưa; nếu vội vàng coi là thất bại và nhả phòng thì khi tiền
+        // thực sự đã bị trừ, khách mất tiền mà phòng cũng mất. Client gọi lại verify
+        // (pay cùng key là an toàn vì idempotent) hoặc sweeper sẽ đối soát bằng
+        // GET /internal/payments/by-key để đưa booking về trạng thái đúng.
     }
 
     /** Parse body JSON thành Map; sai cú pháp là lỗi của service phía dưới (502). */

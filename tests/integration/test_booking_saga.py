@@ -23,6 +23,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -123,6 +124,95 @@ def find_otp_in_mailpit(email, timeout_seconds=30):
     return None
 
 
+def get_wallet(token):
+    with urllib.request.urlopen(urllib.request.Request(f"{BASE}/wallet",
+                                headers={"Authorization": "Bearer " + token}), timeout=10) as r:
+        return json.loads(r.read().decode()).get("balance", 0)
+
+
+def topup(token, amount):
+    return call("POST", "/wallet/topup", {"amount": amount}, token)
+
+
+def wallet_transactions(token, limit=100):
+    with urllib.request.urlopen(urllib.request.Request(
+            f"{BASE}/wallet/transactions?limit={limit}",
+            headers={"Authorization": "Bearer " + token}), timeout=10) as r:
+        return json.loads(r.read().decode()).get("items", [])
+
+
+def find_otp_not_equal(email, exclude, timeout_seconds=30):
+    """Tìm OTP mới nhất của guest khác với mã đã biết (đợi email thứ hai đến)."""
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        otp = find_otp_in_mailpit(email, timeout_seconds=1)
+        if otp is not None and otp != exclude:
+            return otp
+        time.sleep(1)
+    return None
+
+
+def find_confirmation_email(email, booking_id, timeout_seconds=30):
+    """Tìm email XÁC NHẬN gửi tới guest: chứa số booking (như 'Đơn #<id>') và
+    không chứa mã OTP 6 chữ số — để phân biệt với email OTP."""
+    needle = f"#{int(booking_id)}"
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{MAILPIT}/api/v1/messages?limit=50", timeout=10) as r:
+                msgs = json.loads(r.read().decode()).get("messages", [])
+            for m in msgs:
+                tos = [t.get("Address", "").lower() for t in m.get("To", [])]
+                if email.lower() not in tos:
+                    continue
+                with urllib.request.urlopen(f"{MAILPIT}/api/v1/message/{m['ID']}", timeout=10) as r:
+                    detail = json.loads(r.read().decode())
+                text = (detail.get("Text") or "") + " " + (detail.get("Subject") or "") \
+                       + " " + re.sub(r"<[^>]+>", " ", detail.get("HTML") or "")
+                if needle in text and not re.search(r"\b\d{6}\b", text):
+                    return detail.get("Subject", "")
+        except Exception:
+            pass
+        time.sleep(2)
+    return None
+
+
+def read_internal_key():
+    with open(".env", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("INTERNAL_KEY="):
+                return line.strip().split("=", 1)[1]
+    raise RuntimeError("Thiếu INTERNAL_KEY trong .env")
+
+
+PAY_SNIPPET = """
+import sys, json, urllib.request
+key, payload = sys.argv[1], sys.argv[2]
+req = urllib.request.Request("http://payment-service:8004/internal/payments", data=payload.encode(), method="POST")
+req.add_header("X-Internal-Key", key)
+req.add_header("Content-Type", "application/json")
+try:
+    with urllib.request.urlopen(req, timeout=10) as r:
+        print(r.getcode(), r.read().decode())
+except urllib.error.HTTPError as e:
+    print(e.code, e.read().decode())
+"""
+
+
+def pay_direct(booking_id, user_id, amount):
+    """Mô phỏng tiền đã bị trừ mà booking chưa kịp CONFIRMED: gọi thẳng
+    POST /internal/payments của payment-service với key pay-{id}.
+    Cổng 8004 không expose ra host nên gọi qua container hotel-service (có python)."""
+    payload = json.dumps({"userId": user_id, "amount": amount, "bookingId": booking_id,
+                          "idempotencyKey": f"pay-{booking_id}"})
+    r = subprocess.run(["docker", "compose", "exec", "-T", "hotel-service", "python", "-c",
+                        PAY_SNIPPET, read_internal_key(), payload],
+                       capture_output=True, text=True, timeout=30)
+    out = r.stdout.strip()
+    status = int(out.split(" ", 1)[0]) if out and out[0].isdigit() else 0
+    return status, out
+
+
 def main():
     print("=" * 64)
     print("  TEST SAGA S1: POST /bookings/{id}/confirm")
@@ -137,6 +227,9 @@ def main():
         me1 = json.loads(r.read().decode())
     email_g1 = me1["email"]
     uid_g1 = me1["id"]
+    with urllib.request.urlopen(urllib.request.Request(f"{BASE}/users/me",
+                                headers={"Authorization": "Bearer " + tok_g3}), timeout=10) as r:
+        email_g3 = json.loads(r.read().decode())["email"]
     print(f"guest1 id={uid_g1}, email={email_g1}")
 
     rt = pick_room_type()
@@ -212,13 +305,230 @@ def main():
 
     # ---------------- S6: số dư không đủ -> 422, vẫn HOLD ----------------
     print("\nS6: số dư không đủ (guest3) -> 422 INSUFFICIENT_BALANCE, booking vẫn HOLD")
-    b4 = new_booking(tok_g3, base_day + timedelta(days=24))
+    # Guest3 có thể đã có tiền từ các lần chạy trước (topup của S10/S11), nên thay vì
+    # giả định số dư 0, chọn số đêm sao cho tổng tiền vượt số dư hiện tại → thiếu tiền chắc chắn
+    bal3 = get_wallet(tok_g3)
+    nights_s6 = 1
+    while nights_s6 * price <= bal3:
+        nights_s6 += 1
+    b4 = new_booking(tok_g3, base_day + timedelta(days=24), nights=nights_s6)
     code6, body6 = call("POST", f"/bookings/{b4}/confirm", None, tok_g3)
     check("S6a. HTTP 422 + code INSUFFICIENT_BALANCE",
           code6 == 422 and body6.get("code") == "INSUFFICIENT_BALANCE",
           f"HTTP {code6} {body6.get('code')}")
     check("S6b. Booking vẫn HOLD sau khi thiếu số dư", booking_status(b4) == "HOLD",
           f"status={booking_status(b4)}")
+
+    # ============ LƯỢT S2: verify-otp, bù trừ, đối soát ============
+
+    # ---------------- S7 (a): đường hạnh phúc ----------------
+    print("\nS7 (a): verify đúng OTP -> 200 CONFIRMED, trừ tiền đúng, có giao dịch + email xác nhận")
+    ensure_balance(tok_g1, price)
+    b_a = new_booking(tok_g1, base_day + timedelta(days=32))
+    c, _ = call("POST", f"/bookings/{b_a}/confirm", None, tok_g1)
+    assert c == 200, f"confirm thất bại: {c}"
+    otp_a = find_otp_in_mailpit(email_g1)
+    assert otp_a is not None, "Không tìm thấy OTP cho booking a"
+    bal0 = get_wallet(tok_g1)
+    code, body = call("POST", f"/bookings/{b_a}/verify-otp", {"otp": otp_a}, tok_g1)
+    bk = body.get("booking", {}) if isinstance(body, dict) else {}
+    pm = body.get("payment", {}) if isinstance(body, dict) else {}
+    check("S7a. HTTP 200 + booking CONFIRMED", code == 200 and bk.get("status") == "CONFIRMED",
+          f"HTTP {code} {json.dumps(body, ensure_ascii=False)[:160]}")
+    check("S7b. payment.amount == totalAmount", pm.get("amount") == bk.get("totalAmount"),
+          f"payment={pm}, totalAmount={bk.get('totalAmount')}")
+    bal1 = get_wallet(tok_g1)
+    check("S7c. Số dư giảm đúng totalAmount", bal0 - bal1 == bk.get("totalAmount"),
+          f"trước {bal0}, sau {bal1}")
+    txs = [t for t in wallet_transactions(tok_g1)
+           if t.get("bookingId") == b_a and t.get("type") == "PAYMENT"]
+    check("S7d. Có giao dịch PAYMENT với bookingId", len(txs) == 1 and txs[0].get("amount") == bk.get("totalAmount"),
+          f"{txs}")
+    subj = find_confirmation_email(email_g1, b_a)
+    check("S7e. Mailpit có email xác nhận (không phải OTP)", subj != "", f"subject: {subj!r}")
+
+    # ---------------- S8 (b): OTP sai ----------------
+    print("\nS8 (b): OTP sai -> 400 OTP_INVALID remainingAttempts giảm dần, sai 5 lần -> 429 OTP_LOCKED")
+    b_b = new_booking(tok_g1, base_day + timedelta(days=40))
+    c, _ = call("POST", f"/bookings/{b_b}/confirm", None, tok_g1)
+    assert c == 200, f"confirm thất bại: {c}"
+    attempts_ok = True
+    detail_last = ""
+    for attempt in range(4):
+        code, body = call("POST", f"/bookings/{b_b}/verify-otp", {"otp": "000000"}, tok_g1)
+        ra = body.get("details", {}).get("remainingAttempts") if isinstance(body, dict) else None
+        detail_last = f"lần {attempt + 1}: HTTP {code} {body.get('code')} remainingAttempts={ra}"
+        if not (code == 400 and body.get("code") == "OTP_INVALID" and ra == 4 - attempt):
+            attempts_ok = False
+            break
+    check("S8a. Sai 4 lần: 400 OTP_INVALID, remainingAttempts 4→1", attempts_ok, detail_last)
+    code5, body5 = call("POST", f"/bookings/{b_b}/verify-otp", {"otp": "000000"}, tok_g1)
+    check("S8b. Sai lần 5: 429 OTP_LOCKED",
+          code5 == 429 and body5.get("code") == "OTP_LOCKED", f"HTTP {code5} {body5.get('code')}")
+    check("S8c. Booking vẫn OTP_SENT sau khi sai OTP", booking_status(b_b) == "OTP_SENT",
+          f"status={booking_status(b_b)}")
+
+    # ---------------- S9 (c): verify khi HOLD + verify hai lần ----------------
+    print("\nS9 (c): verify khi HOLD -> 409; verify hai lần: lần hai 409, tiền chỉ trừ một lần")
+    b_c1 = new_booking(tok_g1, base_day + timedelta(days=48))
+    code, body = call("POST", f"/bookings/{b_c1}/verify-otp", {"otp": "123456"}, tok_g1)
+    check("S9a. Verify booking đang HOLD -> 409 INVALID_STATE",
+          code == 409 and body.get("code") == "INVALID_STATE", f"HTTP {code} {body.get('code')}")
+    ensure_balance(tok_g1, price)
+    b_c2 = new_booking(tok_g1, base_day + timedelta(days=56))
+    c, _ = call("POST", f"/bookings/{b_c2}/confirm", None, tok_g1)
+    assert c == 200, f"confirm thất bại: {c}"
+    otp_c2 = find_otp_in_mailpit(email_g1)
+    assert otp_c2 is not None
+    code, body = call("POST", f"/bookings/{b_c2}/verify-otp", {"otp": otp_c2}, tok_g1)
+    check("S9b. Verify lần đầu -> 200 CONFIRMED", code == 200, f"HTTP {code} {json.dumps(body, ensure_ascii=False)[:120]}")
+    code, body = call("POST", f"/bookings/{b_c2}/verify-otp", {"otp": otp_c2}, tok_g1)
+    check("S9c. Verify lần hai -> 409 INVALID_STATE", code == 409 and body.get("code") == "INVALID_STATE",
+          f"HTTP {code} {body.get('code')}")
+    txs = [t for t in wallet_transactions(tok_g1)
+           if t.get("bookingId") == b_c2 and t.get("type") == "PAYMENT"]
+    check("S9d. Tiền chỉ trừ đúng một lần (1 giao dịch PAYMENT)", len(txs) == 1, f"{txs}")
+
+    # ---------------- S10 (d): số dư biến mất giữa confirm và verify ----------------
+    print("\nS10 (d): verify A trừ hết số dư -> verify B trả 422, B thành FAILED, phòng được nhả")
+    # Điều kiện cần: cả A và B phải CONFIRM được (số dư đủ khi confirm), nhưng sau khi
+    # A trừ xong thì B phải hết tiền. Chọn số dư = 2*price - 1: đủ 1 đêm, không đủ 2 đêm.
+    bal3 = get_wallet(tok_g3)
+    target_d = 2 * price - 1
+    if bal3 < target_d:
+        topup(tok_g3, target_d - bal3)
+        bal3 = get_wallet(tok_g3)
+    # B đủ dài để giá > (số dư - giá A) kể cả khi số dư còn dư từ lần chạy trước
+    nights_b = max(1, bal3 // price)
+    b_d1 = new_booking(tok_g3, base_day + timedelta(days=64), nights=1)
+    b_d2 = new_booking(tok_g3, base_day + timedelta(days=72), nights=nights_b)
+    c, _ = call("POST", f"/bookings/{b_d1}/confirm", None, tok_g3)
+    assert c == 200
+    otp_d1 = find_otp_in_mailpit(email_g3)
+    assert otp_d1 is not None
+    c, _ = call("POST", f"/bookings/{b_d2}/confirm", None, tok_g3)
+    assert c == 200
+    otp_d2 = find_otp_not_equal(email_g3, otp_d1)
+    assert otp_d2 is not None, "Không tìm thấy OTP thứ hai cho guest3"
+    code, body = call("POST", f"/bookings/{b_d1}/verify-otp", {"otp": otp_d1}, tok_g3)
+    check("S10a. Verify A (trừ hết tiền) -> 200 CONFIRMED", code == 200, f"HTTP {code} {json.dumps(body, ensure_ascii=False)[:120]}")
+    code, body = call("POST", f"/bookings/{b_d2}/verify-otp", {"otp": otp_d2}, tok_g3)
+    check("S10b. Verify B (hết tiền) -> 422 INSUFFICIENT_BALANCE",
+          code == 422 and body.get("code") == "INSUFFICIENT_BALANCE", f"HTTP {code} {body.get('code')}")
+    check("S10c. Booking B thành FAILED", booking_status(b_d2) == "FAILED", f"status={booking_status(b_d2)}")
+    booked = psql_scalar(
+        f"SELECT COALESCE(SUM(booked),0) FROM room_inventory WHERE room_type_id = {int(rt['id'])} "
+        f"AND stay_date >= '{(base_day + timedelta(days=72)).isoformat()}' "
+        f"AND stay_date < '{(base_day + timedelta(days=72 + nights_b)).isoformat()}'")
+    check("S10d. Các đêm của B được nhả (booked về 0)", booked == "0", f"booked={booked}")
+
+    # ---------------- S11 (e): đồng thời trên ví, 5 vòng ----------------
+    print("\nS11 (e): hai verify song tranh ví (số dư chỉ đủ một booking), 5 vòng")
+    target = 2 * price - 1  # đủ cho đúng MỘT booking 1 đêm, không đủ cả hai
+    rounds_ok = True
+    detail = ""
+    for rnd in range(5):
+        bal = get_wallet(tok_g3)
+        if bal < target:
+            topup(tok_g3, target - bal)
+        elif bal > target:
+            raise RuntimeError(f"guest3 có số dư {bal} vượt mốc {target}, không thể hạ xuống — cần reset ví")
+        d_x = base_day + timedelta(days=80 + 8 * rnd)
+        d_y = base_day + timedelta(days=84 + 8 * rnd)
+        b_x = new_booking(tok_g3, d_x)
+        b_y = new_booking(tok_g3, d_y)
+        c, _ = call("POST", f"/bookings/{b_x}/confirm", None, tok_g3)
+        assert c == 200, f"confirm X vòng {rnd}: {c}"
+        otp_x = find_otp_in_mailpit(email_g3)
+        assert otp_x is not None
+        c, _ = call("POST", f"/bookings/{b_y}/confirm", None, tok_g3)
+        assert c == 200, f"confirm Y vòng {rnd}: {c}"
+        otp_y = find_otp_not_equal(email_g3, otp_x)
+        assert otp_y is not None, f"Không tìm thấy OTP thứ hai vòng {rnd}"
+        res = [None, None]
+        barrier = threading.Barrier(2)
+
+        def worker_e(i, bid, otp):
+            barrier.wait()
+            res[i] = call("POST", f"/bookings/{bid}/verify-otp", {"otp": otp}, tok_g3)
+
+        t1 = threading.Thread(target=worker_e, args=(0, b_x, otp_x))
+        t2 = threading.Thread(target=worker_e, args=(1, b_y, otp_y))
+        t1.start(); t2.start(); t1.join(30); t2.join(30)
+        codes = sorted(r[0] for r in res if r is not None)
+        st_x, st_y = booking_status(b_x), booking_status(b_y)
+        bal_after = get_wallet(tok_g3)
+        txs = [t for t in wallet_transactions(tok_g3)
+               if t.get("bookingId") in (b_x, b_y) and t.get("type") == "PAYMENT"]
+        ok = (codes == [200, 422]
+              and sorted([st_x, st_y]) == ["CONFIRMED", "FAILED"]
+              and 0 <= bal_after <= target
+              and len(txs) == 1)
+        if not ok:
+            rounds_ok = False
+            detail = (f"vòng {rnd + 1}: codes={codes} X={st_x} Y={st_y} bal={bal_after} "
+                      f"(trước {target}) txs={len(txs)}")
+            break
+    check("S11. 5 vòng: đúng 1 CONFIRMED/1 FAILED, số dư >= 0, chỉ trừ đúng một booking", rounds_ok, detail)
+
+    # ---------------- S12 (f): hai verify song song cùng OTP ----------------
+    print("\nS12 (f): hai verify song song cùng OTP đúng -> một 200, một 4xx (không 500), trừ tiền một lần")
+    ensure_balance(tok_g1, price)
+    b_f = new_booking(tok_g1, base_day + timedelta(days=128))
+    c, _ = call("POST", f"/bookings/{b_f}/confirm", None, tok_g1)
+    assert c == 200
+    otp_f = find_otp_in_mailpit(email_g1)
+    assert otp_f is not None
+    res = [None, None]
+    barrier = threading.Barrier(2)
+
+    def worker_f(i):
+        barrier.wait()
+        res[i] = call("POST", f"/bookings/{b_f}/verify-otp", {"otp": otp_f}, tok_g1)
+
+    t1 = threading.Thread(target=worker_f, args=(0,))
+    t2 = threading.Thread(target=worker_f, args=(1,))
+    t1.start(); t2.start(); t1.join(30); t2.join(30)
+    codes = sorted(r[0] for r in res if r is not None)
+    one_200 = codes.count(200) == 1
+    other_ok = all(c in (400, 409, 410) for c in codes if c != 200)
+    check("S12a. Đúng một 200, request kia 400/409/410 (không 500)",
+          one_200 and other_ok and len(codes) == 2, f"codes={codes}, bodies={[r[1].get('code') for r in res]}")
+    txs = [t for t in wallet_transactions(tok_g1)
+           if t.get("bookingId") == b_f and t.get("type") == "PAYMENT"]
+    check("S12b. Tiền chỉ trừ một lần", len(txs) == 1, f"{txs}")
+    check("S12c. Booking CONFIRMED", booking_status(b_f) == "CONFIRMED", f"status={booking_status(b_f)}")
+
+    # ---------------- S13 (g): đối soát trong HoldSweeper ----------------
+    print("\nS13 (g): tiền đã trừ nhưng kẹt OTP_SENT quá hạn -> sweeper đối soát -> CONFIRMED")
+    ensure_balance(tok_g1, price)
+    b_g = new_booking(tok_g1, base_day + timedelta(days=136))
+    c, _ = call("POST", f"/bookings/{b_g}/confirm", None, tok_g1)
+    assert c == 200
+    status_pay, out = pay_direct(b_g, uid_g1, price)
+    check("S13a. Gọi thẳng POST /internal/payments (mô phỏng đã trừ tiền) -> 200",
+          status_pay == 200, f"HTTP {status_pay}: {out[:120]}")
+    psql_scalar(f"UPDATE bookings SET hold_expires_at = now() - interval '1 second' WHERE id = {int(b_g)}")
+    deadline = time.time() + 30
+    final_status = ""
+    while time.time() < deadline:
+        final_status = booking_status(b_g)
+        if final_status == "CONFIRMED":
+            break
+        time.sleep(2)
+    check("S13b. Trong 30 giây sweeper đối soát -> CONFIRMED (không EXPIRED)",
+          final_status == "CONFIRMED", f"status cuối: {final_status}")
+
+    # ---------------- S14 (h): verify khi hold hết hạn ----------------
+    print("\nS14 (h): verify khi hold hết hạn -> 410 HOLD_EXPIRED")
+    ensure_balance(tok_g1, price)  # confirm cần đủ số dư; các bước trước có thể đã tiêu hết
+    b_h = new_booking(tok_g1, base_day + timedelta(days=144))
+    c, _ = call("POST", f"/bookings/{b_h}/confirm", None, tok_g1)
+    assert c == 200
+    psql_scalar(f"UPDATE bookings SET hold_expires_at = now() - interval '1 second' WHERE id = {int(b_h)}")
+    code, body = call("POST", f"/bookings/{b_h}/verify-otp", {"otp": "000000"}, tok_g1)
+    check("S14. HTTP 410 + code HOLD_EXPIRED",
+          code == 410 and body.get("code") == "HOLD_EXPIRED", f"HTTP {code} {body.get('code')}")
 
     # ---------------- Tổng kết ----------------
     print("\n" + "-" * 64)
