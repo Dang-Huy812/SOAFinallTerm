@@ -35,6 +35,7 @@ public class Server {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/health", new HealthHandler());
         server.createContext("/bookings", new BookingHandler());
+        server.createContext("/internal", new InternalAvailabilityHandler());
         // Catch‑all context for unknown paths
         server.createContext("/", new NotFoundHandler());
         server.setExecutor(Executors.newFixedThreadPool(THREAD_POOL_SIZE));
@@ -92,7 +93,7 @@ public class Server {
      * Kiểm tra X-Internal-Key cho các đường /internal/*
      * Nếu thiếu hoặc không khớp, ném HttpException 403 FORBIDDEN.
      */
-    private static void requireValidInternalKey(HttpExchange exchange) throws HttpException {
+    static void requireValidInternalKey(HttpExchange exchange) throws HttpException {
         String header = exchange.getRequestHeaders().getFirst("X-Internal-Key");
         String expected = System.getenv("INTERNAL_KEY");
         if (header == null || expected == null) {

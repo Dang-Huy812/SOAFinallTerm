@@ -196,9 +196,25 @@ def run_tests():
     check("Ngày trả trước ngày nhận trả 422 INVALID_DATES", status == 422 and data.get("code") == "INVALID_DATES", f"status={status}, data={data}")
 
     # 7. Tìm kiếm có checkIn/checkOut khi booking-service chưa chạy -> 503 SERVICE_UNAVAILABLE
+    # Dừng booking-service thật sự bằng docker compose; ALWAYS khởi động lại trong finally
+    # và chờ healthy để không làm hỏng các kịch bản phía sau.
     print("\n7. GET /hotels có checkIn/checkOut khi booking-service chưa chạy")
-    status, data, _ = http_request(HOTEL_URL, "GET", "/hotels?checkIn=2026-11-01&checkOut=2026-11-05")
-    check("Trả 503 SERVICE_UNAVAILABLE khi booking-service chưa chạy", status == 503 and data.get("code") == "SERVICE_UNAVAILABLE", f"status={status}, data={data}")
+    repo_root = Path(__file__).parent.parent.parent
+    subprocess.run(["docker", "compose", "stop", "booking-service"],
+                   capture_output=True, timeout=60, cwd=str(repo_root))
+    try:
+        status, data, _ = http_request(HOTEL_URL, "GET", "/hotels?checkIn=2026-11-01&checkOut=2026-11-05")
+        check("Trả 503 SERVICE_UNAVAILABLE khi booking-service chưa chạy", status == 503 and data.get("code") == "SERVICE_UNAVAILABLE", f"status={status}, data={data}")
+    finally:
+        subprocess.run(["docker", "compose", "start", "booking-service"],
+                       capture_output=True, timeout=60, cwd=str(repo_root))
+        for _ in range(30):
+            hc = subprocess.run(["docker", "compose", "ps", "booking-service", "--format", "{{.Status}}"],
+                                capture_output=True, text=True, timeout=20, cwd=str(repo_root))
+            if "healthy" in hc.stdout:
+                break
+            time.sleep(2)
+        print("  ... booking-service đã khởi động lại, trạng thái: " + hc.stdout.strip())
 
     # 8. POST /partner/hotels thiếu header danh tính -> 401 UNAUTHORIZED
     print("\n8. Phân quyền: POST /partner/hotels thiếu header")
@@ -457,11 +473,29 @@ def run_tests():
         items = partner_hotels.get("items", [])
         check("Partner1 list contains only hotels with ownerId 2", all(h.get("ownerId") == 2 for h in items), f"items={items}")
 
-    # 24.6. Admin PATCH to REJECTED with rejectReason succeeds
-    print("\n24.6. Admin PATCH to REJECTED with rejectReason succeeds")
-    status, rejected_hotel, _ = http_request(HOTEL_URL, "PATCH", f"/admin/hotels/{test_hotel_id}/status",
-                                             {"status": "REJECTED", "rejectReason": "Test reason"}, headers=admin_headers)
-    check("Admin REJECTED with reason returns 200", status == 200 and rejected_hotel.get("status") == "REJECTED", f"status={status}, data={rejected_hotel}")
+    # 24.6a. Khách sạn PENDING -> REJECTED kèm rejectReason -> 200 và rejectReason được lưu
+    # (theo docs/api-contract.md: chuyển hợp lệ là PENDING -> REJECTED; APPROVED -> REJECTED là SAI)
+    print("\n24.6a. Admin từ chối khách sạn PENDING kèm rejectReason")
+    status, pending_hotel, _ = http_request(HOTEL_URL, "POST", "/partner/hotels", {
+        "name": "Khách sạn Chờ Bị Từ Chối Test",
+        "city": "Đà Nẵng",
+        "address": "1 Đường Test"
+    }, headers=partner1_headers)
+    check("Tạo khách sạn PENDING để từ chối trả 201", status == 201 and pending_hotel.get("status") == "PENDING", f"status={status}, hotel={pending_hotel}")
+    status, rejected_hotel, _ = http_request(HOTEL_URL, "PATCH", f"/admin/hotels/{pending_hotel.get('id')}/status",
+                                             {"status": "REJECTED", "rejectReason": "Thiếu giấy phép test"}, headers=admin_headers)
+    check("Admin REJECTED khách sạn PENDING trả 200 và lưu rejectReason",
+          status == 200 and rejected_hotel.get("status") == "REJECTED"
+          and rejected_hotel.get("rejectReason") == "Thiếu giấy phép test",
+          f"status={status}, data={rejected_hotel}")
+
+    # 24.6b. Khách sạn APPROVED -> REJECTED là chuyển KHÔNG hợp lệ -> 409 INVALID_STATUS_TRANSITION
+    # (test_hotel_id đã được duyệt APPROVED ở kịch bản 19)
+    print("\n24.6b. Admin REJECTED khách sạn APPROVED phải bị chặn")
+    status, data, _ = http_request(HOTEL_URL, "PATCH", f"/admin/hotels/{test_hotel_id}/status",
+                                   {"status": "REJECTED", "rejectReason": "Không được phép"}, headers=admin_headers)
+    check("Admin REJECTED khách sạn APPROVED trả 409 INVALID_STATUS_TRANSITION",
+          status == 409 and data.get("code") == "INVALID_STATUS_TRANSITION", f"status={status}, data={data}")
 
     # 24.7. GET /internal/room-types/9999 returns 404
     print("\n24.7. GET /internal/room-types/9999 returns 404")

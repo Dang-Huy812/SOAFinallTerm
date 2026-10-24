@@ -29,6 +29,11 @@ public class BookingHandler implements HttpHandler {
     private static final String DB_PASS = System.getenv().getOrDefault("DB_PASSWORD", "");
     private static final long HOLD_SECONDS = Long.parseLong(System.getenv().getOrDefault("HOLD_SECONDS", "600"));
 
+    /** Thông tin kết nối DB dùng chung cho các handler nội bộ khác của cùng service. */
+    static String dbUrl() { return DB_URL; }
+    static String dbUser() { return DB_USER; }
+    static String dbPass() { return DB_PASS; }
+
     /** Các giá trị status hợp lệ dùng cho bộ lọc ?status= của GET /bookings. */
     private static final Set<String> VALID_STATUSES = Set.of(
             "HOLD", "OTP_SENT", "CONFIRMED", "CANCELLED", "EXPIRED", "FAILED");

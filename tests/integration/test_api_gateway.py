@@ -15,7 +15,7 @@ Danh sách kiểm thử:
 9.  Client tự gửi header X-User-Role: ADMIN kèm token GUEST gọi POST /api/admin/partners
     thì vẫn bị 403 FORBIDDEN (chứng minh header giả mạo bị gateway xoá)
 10. GET /api/internal/users/4 trả 404 NOT_FOUND (gateway chặn đường dẫn nội bộ)
-11. GET /api/hotels trả 503 SERVICE_UNAVAILABLE (hotel-service chưa có)
+11. GET /api/hotels khi hotel-service đang chạy trả 200; dừng hotel-service (docker compose stop) trả 503 SERVICE_UNAVAILABLE trong 20 giây rồi khởi động lại
 12. X-Request-ID: được sinh khi thiếu và giữ nguyên khi client có gửi; trả lại trong response header
 13. Body lớn hơn 1 MB gửi lên trả 413
 14. Vượt giới hạn tốc độ của login (POST /api/auth/login) trả 429 RATE_LIMITED
@@ -224,11 +224,39 @@ def main():
     check("Đường dẫn internal bị trả 404", status == 404, f"status={status}")
     check("Mã lỗi NOT_FOUND", isinstance(data, dict) and data.get("code") == "NOT_FOUND", f"data={data}")
 
-    # 11. GET /api/hotels trả 503 SERVICE_UNAVAILABLE (hotel-service chưa có)
-    print("\n11. GET /api/hotels qua gateway (hotel-service chưa tồn tại) -> 503 SERVICE_UNAVAILABLE")
+    # 11a. Khi hotel-service ĐANG CHẠY: GET /api/hotels trả 200
+    print("\n11a. GET /api/hotels qua gateway khi hotel-service đang chạy -> 200")
     status, data, _ = request("GET", "/api/hotels")
-    check("Hotel service chưa có trả 503", status == 503, f"status={status}")
-    check("Mã lỗi SERVICE_UNAVAILABLE", isinstance(data, dict) and data.get("code") == "SERVICE_UNAVAILABLE", f"data={data}")
+    check("Hotel service đang chạy trả 200", status == 200 and isinstance(data, dict) and "items" in data, f"status={status}")
+
+    # 11b. Dừng hotel-service thật sự: GET /api/hotels trả 503 SERVICE_UNAVAILABLE
+    # trong khoảng tối đa 20 giây; ALWAYS khởi động lại trong finally và chờ healthy.
+    print("\n11b. GET /api/hotels qua gateway khi hotel-service đã dừng -> 503 SERVICE_UNAVAILABLE")
+    import subprocess
+    repo_root = Path(__file__).parent.parent.parent
+    subprocess.run(["docker", "compose", "stop", "hotel-service"],
+                   capture_output=True, timeout=60, cwd=str(repo_root))
+    try:
+        deadline = time.time() + 20
+        status, data = 0, {}
+        while time.time() < deadline:
+            status, data, _ = request("GET", "/api/hotels")
+            if status == 503:
+                break
+            time.sleep(1)
+        check("Hotel service dừng trả 503 trong 20 giây", status == 503, f"status={status}")
+        check("Mã lỗi SERVICE_UNAVAILABLE", isinstance(data, dict) and data.get("code") == "SERVICE_UNAVAILABLE", f"data={data}")
+    finally:
+        subprocess.run(["docker", "compose", "start", "hotel-service"],
+                       capture_output=True, timeout=60, cwd=str(repo_root))
+        hc = ""
+        for _ in range(30):
+            hc = subprocess.run(["docker", "compose", "ps", "hotel-service", "--format", "{{.Status}}"],
+                                capture_output=True, text=True, timeout=20, cwd=str(repo_root)).stdout
+            if "healthy" in hc:
+                break
+            time.sleep(2)
+        print("  ... hotel-service đã khởi động lại, trạng thái: " + hc.strip())
 
     # 12. X-Request-ID sinh mới và giữ nguyên
     print("\n12. Kiểm tra xử lý header X-Request-ID")
