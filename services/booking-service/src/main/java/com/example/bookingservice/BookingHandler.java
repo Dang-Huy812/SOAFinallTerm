@@ -17,7 +17,8 @@ import java.util.*;
  * - POST /bookings            : tạo booking HOLD (giữ chỗ từng đêm trong 1 transaction).
  * - GET  /bookings            : danh sách booking của chính người dùng (role GUEST), mới nhất trước.
  * - GET  /bookings/{id}       : chi tiết booking của chính người dùng; của người khác/không có/id sai → 404.
- * - POST /bookings/{id}/confirm | verify-otp | cancel : CHƯA triển khai → 404 NOT_FOUND.
+ * - POST /bookings/{id}/confirm : bước S1 của saga — kiểm tra giữ chỗ + số dư, gửi OTP, chuyển OTP_SENT.
+ * - POST /bookings/{id}/verify-otp | cancel : CHƯA triển khai → 404 NOT_FOUND.
  * - Method sai cho đường dẫn đã biết → 405 METHOD_NOT_ALLOWED.
  * Chứa thêm releaseBooking(): nhả phòng gắn với cập nhật trạng thái có điều kiện,
  * được dùng chung bởi job hết hạn (HoldSweeper) và về sau bởi cancel/compensation.
@@ -75,8 +76,16 @@ public class BookingHandler implements HttpHandler {
                 handleGetBooking(exchange, segments[0]);
                 return;
             }
+            if (segments.length == 2 && segments[1].equals("confirm")) {
+                // POST /bookings/{id}/confirm — bước S1 của saga (HOLD -> OTP_SENT)
+                if (!method.equals("POST")) {
+                    throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
+                }
+                handleConfirmBooking(exchange, segments[0]);
+                return;
+            }
             if (segments.length == 2
-                    && (segments[1].equals("confirm") || segments[1].equals("verify-otp") || segments[1].equals("cancel"))) {
+                    && (segments[1].equals("verify-otp") || segments[1].equals("cancel"))) {
                 // Đường dẫn đã biết nhưng chức năng chưa làm ở lượt này → 404 tiếng Việt
                 if (!method.equals("POST")) {
                     throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
@@ -412,6 +421,162 @@ public class BookingHandler implements HttpHandler {
             throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
         }
         Server.sendJson(exchange, 200, booking);
+    }
+
+    // ------------------------------------------------------------------
+    // POST /bookings/{id}/confirm — bước S1 của saga (HOLD -> OTP_SENT)
+    // ------------------------------------------------------------------
+
+    /**
+     * Thứ tự kiểm tra theo hợp đồng:
+     * 404 (không tồn tại / không phải của mình) -> 409 (sai trạng thái)
+     * -> 410 (giữ chỗ hết hạn, đồng thời releaseBooking về EXPIRED, cho phép từ HOLD/OTP_SENT)
+     * -> 422 (số dư không đủ) -> gửi OTP (chuyển nguyên 429/502/503 từ otp-service)
+     * -> UPDATE có điều kiện sang OTP_SENT (0 dòng -> 410).
+     * Kết nối DB luôn đóng trước khi gọi service khác (không giữ kết nối DB chờ mạng).
+     */
+    private void handleConfirmBooking(HttpExchange exchange, String idSegment) throws IOException, HttpException {
+        String requestId = (String) exchange.getAttribute("requestId");
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireGuest();
+        // Confirm không có body: đọc và bỏ qua để không để kết nối treo
+        exchange.getRequestBody().readAllBytes();
+        long bookingId;
+        try {
+            bookingId = Long.parseLong(idSegment);
+        } catch (NumberFormatException e) {
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+        long userId = Long.parseLong(id.userId);
+
+        // Đọc booking bằng kết nối ngắn rồi đóng NGAY trước khi gọi service khác
+        Map<String, Object> booking;
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement("SELECT * FROM bookings WHERE id = ?")) {
+            ps.setLong(1, bookingId);
+            try (ResultSet rs = ps.executeQuery()) {
+                booking = rs.next() ? mapBooking(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi đọc booking", e);
+        }
+        // Không tồn tại HOẶC của người khác: đều 404 để không lộ sự tồn tại
+        if (booking == null || !String.valueOf(booking.get("userId")).equals(id.userId)) {
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+        String status = (String) booking.get("status");
+        if (!"HOLD".equals(status) && !"OTP_SENT".equals(status)) {
+            throw new HttpException(409, "INVALID_STATE", "Booking không thể xác nhận ở trạng thái hiện tại", Map.of());
+        }
+        String holdExpiresStr = (String) booking.get("holdExpiresAt");
+        if (holdExpiresStr != null && Instant.parse(holdExpiresStr).isBefore(Instant.now())) {
+            // Quá hạn giữ chỗ: về EXPIRED kèm nhả phòng (releaseBooking chỉ nhả đúng
+            // một lần dù có nhiều luồng/job gọi cùng lúc) rồi trả 410
+            releaseBooking(bookingId, "EXPIRED", List.of("HOLD", "OTP_SENT"));
+            throw new HttpException(410, "HOLD_EXPIRED", "Giữ chỗ đã hết hạn", Map.of());
+        }
+        long totalAmount = ((Number) booking.get("totalAmount")).longValue();
+
+        // 1) Kiểm tra số dư qua payment-service (kết nối DB đã đóng từ trước)
+        DownstreamResponse wallet = new PaymentClient().getWallet(userId, requestId);
+        if (wallet.status() != 200) throw downstreamError(wallet, "payment-service trả lỗi");
+        Map<String, Object> walletMap = asMap(wallet.body(), "payment-service");
+        Number balanceNum = (Number) walletMap.get("balance");
+        if (balanceNum == null) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi payment-service thiếu balance", Map.of());
+        }
+        if (balanceNum.longValue() < totalAmount) {
+            // Thiếu số dư: booking giữ nguyên HOLD, trả 422
+            throw new HttpException(422, "INSUFFICIENT_BALANCE", "Số dư không đủ để thanh toán", Map.of());
+        }
+
+        // 2) Lấy email và họ tên người nhận OTP từ auth-service (người trả tiền là chủ booking)
+        DownstreamResponse user = new AuthClient().getUser(String.valueOf(userId), requestId);
+        if (user.status() != 200) throw downstreamError(user, "auth-service trả lỗi");
+        Map<String, Object> userMap = asMap(user.body(), "auth-service");
+        String email = (String) userMap.get("email");
+        String fullName = (String) userMap.get("fullName");
+        if (email == null || fullName == null) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi auth-service thiếu email/fullName", Map.of());
+        }
+
+        // 3) Gọi otp-service gửi OTP; 429 OTP_RESEND_TOO_SOON, 502 EMAIL_SEND_FAILED, 503
+        //    được chuyển NGUYÊN status/code/message/details cho client
+        DownstreamResponse otp = new OtpClient().sendOtp(bookingId, email, fullName, requestId);
+        if (otp.status() != 200) throw downstreamError(otp, "otp-service trả lỗi");
+        Map<String, Object> otpMap = asMap(otp.body(), "otp-service");
+        Number expNum = (Number) otpMap.get("expiresInSeconds");
+        String sentTo = (String) otpMap.get("sentTo");
+        if (sentTo == null) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi otp-service thiếu sentTo", Map.of());
+        }
+
+        // 4) Chuyển sang OTP_SENT CÓ ĐIỀU KIỆN: chỉ khi vẫn còn HOLD/OTP_SENT và chưa
+        //    hết hạn — chống race với job hết hạn (HoldSweeper) và confirm song song.
+        //    (Không nhả phòng ở đây: OTP_SENT vẫn phải giữ chỗ chờ thanh toán.)
+        int updated;
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE bookings SET status = 'OTP_SENT', updated_at = now() " +
+                     "WHERE id = ? AND status IN ('HOLD','OTP_SENT') AND hold_expires_at > now()")) {
+            ps.setLong(1, bookingId);
+            updated = ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi chuyển OTP_SENT", e);
+        }
+        if (updated == 0) {
+            // Giữ chỗ đã hết hạn trong lúc gọi service: về EXPIRED + nhả phòng, trả 410
+            releaseBooking(bookingId, "EXPIRED", List.of("HOLD", "OTP_SENT"));
+            throw new HttpException(410, "HOLD_EXPIRED", "Giữ chỗ đã hết hạn", Map.of());
+        }
+
+        // 5) Trả đúng hợp đồng: booking (đã OTP_SENT) + thông tin OTP
+        Map<String, Object> bookingJson;
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement("SELECT * FROM bookings WHERE id = ?")) {
+            ps.setLong(1, bookingId);
+            try (ResultSet rs = ps.executeQuery()) {
+                bookingJson = rs.next() ? mapBooking(rs) : null;
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi đọc lại booking", e);
+        }
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("booking", bookingJson);
+        Map<String, Object> otpOut = new LinkedHashMap<>();
+        otpOut.put("expiresInSeconds", expNum != null ? expNum.longValue() : 300L);
+        otpOut.put("sentTo", sentTo);
+        resp.put("otp", otpOut);
+        Server.sendJson(exchange, 200, resp);
+    }
+
+    /** Parse body JSON thành Map; sai cú pháp là lỗi của service phía dưới (502). */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(String json, String service) throws HttpException {
+        try {
+            Object o = Json.parse(json);
+            if (o instanceof Map) return (Map<String, Object>) o;
+        } catch (Exception ignore) {}
+        throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi " + service + " không phải JSON hợp lệ", Map.of());
+    }
+
+    /**
+     * Chuyển phản hồi lỗi của service nội bộ thành HttpException GIỮ NGUYÊN
+     * status, code, message, details (ví dụ 429 OTP_RESEND_TOO_SOON, 502 EMAIL_SEND_FAILED).
+     */
+    @SuppressWarnings("unchecked")
+    private static HttpException downstreamError(DownstreamResponse r, String fallbackMessage) {
+        try {
+            Object o = Json.parse(r.body());
+            if (o instanceof Map) {
+                Map<String, Object> m = (Map<String, Object>) o;
+                return new HttpException(r.status(),
+                        m.get("code") instanceof String c ? c : "DOWNSTREAM_ERROR",
+                        m.get("error") instanceof String s ? s : fallbackMessage,
+                        m.get("details") instanceof Map ? (Map<String, Object>) m.get("details") : Map.of());
+            }
+        } catch (Exception ignore) {}
+        return new HttpException(502, "DOWNSTREAM_ERROR", fallbackMessage, Map.of());
     }
 
     /**

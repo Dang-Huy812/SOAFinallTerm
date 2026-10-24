@@ -159,6 +159,9 @@ services:
       DB_NAME: ${BOOKING_DB_NAME:-booking_db}
       INTERNAL_KEY: ${INTERNAL_KEY}
       HOTEL_URL: http://hotel-service:8002
+      AUTH_URL: http://auth-service:8001
+      OTP_URL: http://otp-service:8005
+      PAYMENT_URL: http://payment-service:8004
       HOLD_SECONDS: ${HOLD_SECONDS:-600}
       PORT: 8003
       HOLD_SWEEP_SECONDS: ${HOLD_SWEEP_SECONDS:-60}
