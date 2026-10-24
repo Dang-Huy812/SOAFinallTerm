@@ -13,15 +13,14 @@ import java.sql.Date;
 import java.util.*;
 
 /**
- * Xử lý POST /bookings.
- * - Kiểm tra danh tính (X-User-Id, X-User-Role) và yêu cầu role GUEST.
- * - Validate body (thiếu trường / sai kiểu / sai định dạng → 400).
- * - Gọi HotelClient (không giữ kết nối DB trong lúc gọi service khác).
- * - Trong MỘT transaction: INSERT bookings (HOLD + snapshot), INSERT booking_nights,
- *   và với từng đêm theo thứ tự ngày tăng dần: tạo hàng room_inventory nếu thiếu
- *   rồi UPDATE booked = booked + 1 WHERE booked < total; UPDATE ảnh hưởng 0 dòng
- *   → rollback toàn bộ và trả 409 ROOM_UNAVAILABLE.
- * - Trả 201 với đối tượng Booking đúng hợp đồng.
+ * Router cho mọi đường dẫn /bookings*.
+ * - POST /bookings            : tạo booking HOLD (giữ chỗ từng đêm trong 1 transaction).
+ * - GET  /bookings            : danh sách booking của chính người dùng (role GUEST), mới nhất trước.
+ * - GET  /bookings/{id}       : chi tiết booking của chính người dùng; của người khác/không có/id sai → 404.
+ * - POST /bookings/{id}/confirm | verify-otp | cancel : CHƯA triển khai → 404 NOT_FOUND.
+ * - Method sai cho đường dẫn đã biết → 405 METHOD_NOT_ALLOWED.
+ * Chứa thêm releaseBooking(): nhả phòng gắn với cập nhật trạng thái có điều kiện,
+ * được dùng chung bởi job hết hạn (HoldSweeper) và về sau bởi cancel/compensation.
  */
 public class BookingHandler implements HttpHandler {
     private static final String DB_URL = "jdbc:postgresql://" + System.getenv().getOrDefault("DB_HOST", "localhost") + ":" +
@@ -29,6 +28,10 @@ public class BookingHandler implements HttpHandler {
     private static final String DB_USER = System.getenv().getOrDefault("DB_USER", "booking_user");
     private static final String DB_PASS = System.getenv().getOrDefault("DB_PASSWORD", "");
     private static final long HOLD_SECONDS = Long.parseLong(System.getenv().getOrDefault("HOLD_SECONDS", "600"));
+
+    /** Các giá trị status hợp lệ dùng cho bộ lọc ?status= của GET /bookings. */
+    private static final Set<String> VALID_STATUSES = Set.of(
+            "HOLD", "OTP_SENT", "CONFIRMED", "CANCELLED", "EXPIRED", "FAILED");
 
     /** Định dạng thời điểm ISO 8601 UTC có chữ Z theo api-contract. */
     private static String isoZ(Instant instant) {
@@ -39,246 +42,481 @@ public class BookingHandler implements HttpHandler {
     public void handle(HttpExchange exchange) throws IOException {
         Server.initRequestId(exchange);
         Server.logRequest(exchange);
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
-            Server.sendError(exchange, 405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
-            return;
-        }
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
+        String path = exchange.getRequestURI().getPath();
         try {
-            Identity id = Identity.fromHeaders(exchange);
-            id.requireGuest();
+            // Chỉ chấp nhận /bookings hoặc /bookings/... (context "/bookings" cũng khớp
+            // các đường lạ như /bookingsXXX, các đường đó trả 404)
+            if (!path.equals("/bookings") && !path.startsWith("/bookings/")) {
+                throw new HttpException(404, "NOT_FOUND", "Đường dẫn không tồn tại", Map.of());
+            }
+            String rest = path.length() <= "/bookings".length() ? "" : path.substring("/bookings/".length());
+            String[] segments = rest.isEmpty() ? new String[0] : rest.split("/");
 
-            // JSON sai cú pháp là 400 VALIDATION_ERROR, không phải 500
-            Object parsed;
-            try {
-                parsed = Json.parse(body);
-            } catch (Exception pe) {
-                throw new HttpException(400, "VALIDATION_ERROR", "Body không phải JSON hợp lệ", Map.of());
-            }
-            if (!(parsed instanceof Map)) {
-                throw new HttpException(400, "VALIDATION_ERROR", "Body phải là JSON object", Map.of());
-            }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> json = (Map<String, Object>) parsed;
-
-            // Validate kiểu dữ liệu: sai kiểu hoặc thiếu trường → 400
-            Object guestNameObj = json.get("guestName");
-            Object guestPhoneObj = json.get("guestPhone");
-            Object checkInObj = json.get("checkIn");
-            Object checkOutObj = json.get("checkOut");
-            Object roomTypeIdObj = json.get("roomTypeId");
-            Object guestsObj = json.get("guests");
-            if (!(guestNameObj instanceof String) || !(guestPhoneObj instanceof String)
-                    || !(checkInObj instanceof String) || !(checkOutObj instanceof String)
-                    || !(roomTypeIdObj instanceof Number) || !(guestsObj instanceof Number)) {
-                throw new HttpException(400, "VALIDATION_ERROR", "Thiếu hoặc sai kiểu dữ liệu trường", Map.of());
-            }
-            String guestName = (String) guestNameObj;
-            String guestPhone = (String) guestPhoneObj;
-            String checkInStr = (String) checkInObj;
-            String checkOutStr = (String) checkOutObj;
-            if (guestName.length() < 1 || guestName.length() > 100) {
-                throw new HttpException(400, "VALIDATION_ERROR", "guestName độ dài không hợp lệ (1-100 ký tự)", Map.of());
-            }
-            if (!guestPhone.matches("\\d{9,11}")) {
-                throw new HttpException(400, "VALIDATION_ERROR", "guestPhone phải gồm 9-11 chữ số", Map.of());
-            }
-            int guests = ((Number) guestsObj).intValue();
-            if (guests < 1) {
-                throw new HttpException(400, "VALIDATION_ERROR", "guests phải ít nhất 1", Map.of());
-            }
-            // Sai định dạng ngày (không phải YYYY-MM-DD) là 400; ngày hợp lệ nhưng
-            // vi phạm nghiệp vụ (quá khứ, đảo chiều, quá 30 đêm) là 422
-            LocalDate checkIn;
-            LocalDate checkOut;
-            try {
-                checkIn = LocalDate.parse(checkInStr);
-                checkOut = LocalDate.parse(checkOutStr);
-            } catch (DateTimeParseException e) {
-                throw new HttpException(400, "VALIDATION_ERROR", "checkIn/checkOut phải có định dạng YYYY-MM-DD", Map.of());
-            }
-            LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
-            if (checkIn.isBefore(today)) {
-                throw new HttpException(422, "INVALID_DATES", "Ngày nhận phòng không được trước hôm nay", Map.of());
-            }
-            if (!checkOut.isAfter(checkIn)) {
-                throw new HttpException(422, "INVALID_DATES", "Ngày trả phòng phải sau ngày nhận phòng", Map.of());
-            }
-            long nights = ChronoUnit.DAYS.between(checkIn, checkOut);
-            if (nights > 30) {
-                throw new HttpException(422, "INVALID_DATES", "Quá tối đa 30 đêm", Map.of());
-            }
-            long roomTypeId = ((Number) roomTypeIdObj).longValue();
-
-            // Gọi hotel-service TRƯỚC khi mở kết nối DB (không giữ kết nối DB chờ HTTP)
-            String roomInfoJson = new HotelClient().getRoomType(String.valueOf(roomTypeId),
-                    (String) exchange.getAttribute("requestId"));
-            Object roomParsed;
-            try {
-                roomParsed = Json.parse(roomInfoJson);
-            } catch (Exception pe) {
-                throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service không phải JSON hợp lệ", Map.of());
-            }
-            if (!(roomParsed instanceof Map)) {
-                throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service không đúng cấu trúc", Map.of());
-            }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> roomInfoMap = (Map<String, Object>) roomParsed;
-            // Cấu trúc response hotel-service theo hợp đồng:
-            // { id, name, capacity, pricePerNight, totalRooms,
-            //   hotel: { id, name, ownerId, status } }
-            // status và hotelName nằm trong object lồng "hotel", không phải root.
-            @SuppressWarnings("unchecked")
-            Map<String, Object> hotelInfo = (Map<String, Object>) roomInfoMap.get("hotel");
-            if (hotelInfo == null) {
-                throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service thiếu trường hotel", Map.of());
-            }
-            String status = (String) hotelInfo.get("status");
-            if (!"APPROVED".equalsIgnoreCase(status)) {
-                throw new HttpException(422, "HOTEL_NOT_AVAILABLE", "Khách sạn không nhận đặt phòng", Map.of());
-            }
-            Number priceNum = (Number) roomInfoMap.get("pricePerNight");
-            Number capacityNum = (Number) roomInfoMap.get("capacity");
-            Number totalRoomsNum = (Number) roomInfoMap.get("totalRooms");
-            Number ownerIdNum = (Number) hotelInfo.get("ownerId");
-            Number hotelIdNum = (Number) hotelInfo.get("id");
-            if (priceNum == null || capacityNum == null || totalRoomsNum == null
-                    || ownerIdNum == null || hotelIdNum == null) {
-                throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service thiếu trường dữ liệu", Map.of());
-            }
-            long price = priceNum.longValue();
-            int capacity = capacityNum.intValue();
-            int totalRooms = totalRoomsNum.intValue();
-            long ownerId = ownerIdNum.longValue();
-            long hotelId = hotelIdNum.longValue();
-            String hotelName = (String) hotelInfo.get("name");
-            String roomName = (String) roomInfoMap.get("name");
-            if (guests > capacity) {
-                throw new HttpException(422, "GUESTS_EXCEED_CAPACITY", "Số khách vượt sức chứa loại phòng", Map.of());
-            }
-
-            long totalAmount = price * nights;
-            Instant holdExpires = Instant.now().plusSeconds(HOLD_SECONDS);
-            long bookingId;
-            Instant createdAt;
-            Instant updatedAt;
-
-            try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS)) {
-                conn.setAutoCommit(false);
-                try {
-                    try (PreparedStatement insertBooking = conn.prepareStatement(
-                            "INSERT INTO bookings " +
-                            "(user_id, hotel_id, owner_id, room_type_id, hotel_name, room_type_name, " +
-                            " check_in, check_out, nights, guests, price_per_night, total_amount, " +
-                            " guest_name, guest_phone, status, hold_expires_at) " +
-                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            Statement.RETURN_GENERATED_KEYS)) {
-                        insertBooking.setLong(1, Long.parseLong(id.userId));
-                        insertBooking.setLong(2, hotelId);
-                        insertBooking.setLong(3, ownerId);
-                        insertBooking.setLong(4, roomTypeId);
-                        insertBooking.setString(5, hotelName);
-                        insertBooking.setString(6, roomName);
-                        insertBooking.setDate(7, Date.valueOf(checkIn));
-                        insertBooking.setDate(8, Date.valueOf(checkOut));
-                        insertBooking.setInt(9, (int) nights);
-                        insertBooking.setInt(10, guests);
-                        insertBooking.setLong(11, price);
-                        insertBooking.setLong(12, totalAmount);
-                        insertBooking.setString(13, guestName);
-                        insertBooking.setString(14, guestPhone);
-                        insertBooking.setString(15, "HOLD");
-                        insertBooking.setTimestamp(16, Timestamp.from(holdExpires));
-                        insertBooking.executeUpdate();
-                        try (ResultSet rs = insertBooking.getGeneratedKeys()) {
-                            if (!rs.next()) throw new SQLException("Không lấy được booking id");
-                            bookingId = rs.getLong(1);
-                        }
-                    }
-                    // Lấy created_at/updated_at do DB sinh để trả đủ đối tượng Booking
-                    try (PreparedStatement getTs = conn.prepareStatement(
-                            "SELECT created_at, updated_at FROM bookings WHERE id = ?")) {
-                        getTs.setLong(1, bookingId);
-                        try (ResultSet trs = getTs.executeQuery()) {
-                            if (!trs.next()) throw new SQLException("Không đọc được booking vừa tạo");
-                            createdAt = trs.getTimestamp("created_at").toInstant();
-                            updatedAt = trs.getTimestamp("updated_at").toInstant();
-                        }
-                    }
-                    try (PreparedStatement insertNight = conn.prepareStatement(
-                            "INSERT INTO booking_nights (booking_id, room_type_id, stay_date) VALUES (?,?,?)");
-                         // Tạo sẵn hàng tồn kho cho đêm chưa có (total lấy từ hotel-service).
-                         PreparedStatement upsertInv = conn.prepareStatement(
-                            "INSERT INTO room_inventory (room_type_id, stay_date, total, booked) " +
-                            "VALUES (?,?,?,0) ON CONFLICT (room_type_id, stay_date) DO NOTHING");
-                         // UPDATE CÓ ĐIỀU KIỆN booked < total là chốt chặn chống bán quá phòng:
-                         // nếu đêm đã đầy, điều kiện sai → affected = 0 → rollback toàn bộ,
-                         // không bao giờ để booking được tạo mà thiếu một đêm nào đó.
-                         PreparedStatement updateInv = conn.prepareStatement(
-                            "UPDATE room_inventory SET booked = booked + 1 " +
-                            "WHERE room_type_id=? AND stay_date=? AND booked < total")) {
-                        // Duyệt từng đêm THEO THỨ TỪ NGÀY TĂNG DẦN: mọi transaction đồng thời
-                        // đều khoá các hàng room_inventory theo cùng một thứ tự nên không
-                        // khoá chéo nhau → không xảy ra deadlock.
-                        LocalDate day = checkIn;
-                        while (day.isBefore(checkOut)) {
-                            upsertInv.setLong(1, roomTypeId);
-                            upsertInv.setDate(2, Date.valueOf(day));
-                            upsertInv.setInt(3, totalRooms);
-                            upsertInv.executeUpdate();
-                            insertNight.setLong(1, bookingId);
-                            insertNight.setLong(2, roomTypeId);
-                            insertNight.setDate(3, Date.valueOf(day));
-                            insertNight.executeUpdate();
-                            updateInv.setLong(1, roomTypeId);
-                            updateInv.setDate(2, Date.valueOf(day));
-                            int affected = updateInv.executeUpdate();
-                            if (affected == 0) {
-                                // Đêm này hết phòng: trả 409, connection đóng sẽ rollback
-                                // toàn bộ transaction (booking + các đêm đã tăng dở bị huỷ).
-                                throw new HttpException(409, "ROOM_UNAVAILABLE",
-                                        "Không đủ phòng cho mọi đêm", Map.of());
-                            }
-                            day = day.plusDays(1);
-                        }
-                    }
-                    conn.commit();
-                } catch (Exception tx) {
-                    // Mọi lỗi trong transaction: rollback toàn bộ rồi mới ném tiếp
-                    try { conn.rollback(); } catch (SQLException ignore) {}
-                    throw tx;
+            if (segments.length == 0) {
+                // /bookings
+                switch (method) {
+                    case "POST" -> handleCreateBooking(exchange);
+                    case "GET" -> handleListBookings(exchange);
+                    default -> throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
                 }
+                return;
             }
-
-            // Đối tượng Booking đúng hợp đồng (đủ 18 trường, thời điểm ISO UTC có Z)
-            Map<String, Object> resp = new LinkedHashMap<>();
-            resp.put("id", bookingId);
-            resp.put("userId", Long.parseLong(id.userId));
-            resp.put("hotelId", hotelId);
-            resp.put("hotelName", hotelName);
-            resp.put("roomTypeId", roomTypeId);
-            resp.put("roomTypeName", roomName);
-            resp.put("checkIn", checkIn.toString());
-            resp.put("checkOut", checkOut.toString());
-            resp.put("nights", nights);
-            resp.put("guests", guests);
-            resp.put("pricePerNight", price);
-            resp.put("totalAmount", totalAmount);
-            resp.put("guestName", guestName);
-            resp.put("guestPhone", guestPhone);
-            resp.put("status", "HOLD");
-            resp.put("holdExpiresAt", isoZ(holdExpires));
-            resp.put("createdAt", isoZ(createdAt));
-            resp.put("updatedAt", isoZ(updatedAt));
-            Server.sendJson(exchange, 201, resp);
+            if (segments.length == 1) {
+                // /bookings/{id}
+                if (!method.equals("GET")) {
+                    throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
+                }
+                handleGetBooking(exchange, segments[0]);
+                return;
+            }
+            if (segments.length == 2
+                    && (segments[1].equals("confirm") || segments[1].equals("verify-otp") || segments[1].equals("cancel"))) {
+                // Đường dẫn đã biết nhưng chức năng chưa làm ở lượt này → 404 tiếng Việt
+                if (!method.equals("POST")) {
+                    throw new HttpException(405, "METHOD_NOT_ALLOWED", "Phương thức không được hỗ trợ", Map.of());
+                }
+                throw new HttpException(404, "NOT_FOUND", "Chức năng này chưa được triển khai", Map.of());
+            }
+            throw new HttpException(404, "NOT_FOUND", "Đường dẫn không tồn tại", Map.of());
         } catch (HttpException he) {
             Server.sendError(exchange, he.getHttpStatus(), he.getCode(), he.getMessage(), he.getDetails());
         } catch (Exception e) {
-            // Lỗi không lường trước: in stack trace vào log server (docker logs),
-            // client chỉ nhận 500 INTERNAL_ERROR không lộ chi tiết nội bộ
-            System.out.println("[booking] Lỗi không mong muốn khi tạo booking: " + e);
+            System.out.println("[booking] Lỗi không mong muốn khi xử lý " + method + " " + path + ": " + e);
             e.printStackTrace();
             Server.sendError(exchange, 500, "INTERNAL_ERROR", "Lỗi nội bộ", Map.of());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // POST /bookings — tạo booking HOLD
+    // ------------------------------------------------------------------
+
+    private void handleCreateBooking(HttpExchange exchange) throws IOException, HttpException {
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireGuest();
+
+        // JSON sai cú pháp là 400 VALIDATION_ERROR, không phải 500
+        Object parsed;
+        try {
+            parsed = Json.parse(body);
+        } catch (Exception pe) {
+            throw new HttpException(400, "VALIDATION_ERROR", "Body không phải JSON hợp lệ", Map.of());
+        }
+        if (!(parsed instanceof Map)) {
+            throw new HttpException(400, "VALIDATION_ERROR", "Body phải là JSON object", Map.of());
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> json = (Map<String, Object>) parsed;
+
+        // Validate kiểu dữ liệu: sai kiểu hoặc thiếu trường → 400
+        Object guestNameObj = json.get("guestName");
+        Object guestPhoneObj = json.get("guestPhone");
+        Object checkInObj = json.get("checkIn");
+        Object checkOutObj = json.get("checkOut");
+        Object roomTypeIdObj = json.get("roomTypeId");
+        Object guestsObj = json.get("guests");
+        if (!(guestNameObj instanceof String) || !(guestPhoneObj instanceof String)
+                || !(checkInObj instanceof String) || !(checkOutObj instanceof String)
+                || !(roomTypeIdObj instanceof Number) || !(guestsObj instanceof Number)) {
+            throw new HttpException(400, "VALIDATION_ERROR", "Thiếu hoặc sai kiểu dữ liệu trường", Map.of());
+        }
+        String guestName = (String) guestNameObj;
+        String guestPhone = (String) guestPhoneObj;
+        String checkInStr = (String) checkInObj;
+        String checkOutStr = (String) checkOutObj;
+        if (guestName.length() < 1 || guestName.length() > 100) {
+            throw new HttpException(400, "VALIDATION_ERROR", "guestName độ dài không hợp lệ (1-100 ký tự)", Map.of());
+        }
+        if (!guestPhone.matches("\\d{9,11}")) {
+            throw new HttpException(400, "VALIDATION_ERROR", "guestPhone phải gồm 9-11 chữ số", Map.of());
+        }
+        int guests = ((Number) guestsObj).intValue();
+        if (guests < 1) {
+            throw new HttpException(400, "VALIDATION_ERROR", "guests phải ít nhất 1", Map.of());
+        }
+        // Sai định dạng ngày (không phải YYYY-MM-DD) là 400; ngày hợp lệ nhưng
+        // vi phạm nghiệp vụ (quá khứ, đảo chiều, quá 30 đêm) là 422
+        LocalDate checkIn;
+        LocalDate checkOut;
+        try {
+            checkIn = LocalDate.parse(checkInStr);
+            checkOut = LocalDate.parse(checkOutStr);
+        } catch (DateTimeParseException e) {
+            throw new HttpException(400, "VALIDATION_ERROR", "checkIn/checkOut phải có định dạng YYYY-MM-DD", Map.of());
+        }
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        if (checkIn.isBefore(today)) {
+            throw new HttpException(422, "INVALID_DATES", "Ngày nhận phòng không được trước hôm nay", Map.of());
+        }
+        if (!checkOut.isAfter(checkIn)) {
+            throw new HttpException(422, "INVALID_DATES", "Ngày trả phòng phải sau ngày nhận phòng", Map.of());
+        }
+        long nights = ChronoUnit.DAYS.between(checkIn, checkOut);
+        if (nights > 30) {
+            throw new HttpException(422, "INVALID_DATES", "Quá tối đa 30 đêm", Map.of());
+        }
+        long roomTypeId = ((Number) roomTypeIdObj).longValue();
+
+        // Gọi hotel-service TRƯỚC khi mở kết nối DB (không giữ kết nối DB chờ HTTP)
+        String roomInfoJson = new HotelClient().getRoomType(String.valueOf(roomTypeId),
+                (String) exchange.getAttribute("requestId"));
+        Object roomParsed;
+        try {
+            roomParsed = Json.parse(roomInfoJson);
+        } catch (Exception pe) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service không phải JSON hợp lệ", Map.of());
+        }
+        if (!(roomParsed instanceof Map)) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service không đúng cấu trúc", Map.of());
+        }
+        @SuppressWarnings("unchecked")
+        Map<String, Object> roomInfoMap = (Map<String, Object>) roomParsed;
+        // Cấu trúc response hotel-service theo hợp đồng:
+        // { id, name, capacity, pricePerNight, totalRooms,
+        //   hotel: { id, name, ownerId, status } }
+        // status và hotelName nằm trong object lồng "hotel", không phải root.
+        @SuppressWarnings("unchecked")
+        Map<String, Object> hotelInfo = (Map<String, Object>) roomInfoMap.get("hotel");
+        if (hotelInfo == null) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service thiếu trường hotel", Map.of());
+        }
+        String status = (String) hotelInfo.get("status");
+        if (!"APPROVED".equalsIgnoreCase(status)) {
+            throw new HttpException(422, "HOTEL_NOT_AVAILABLE", "Khách sạn không nhận đặt phòng", Map.of());
+        }
+        Number priceNum = (Number) roomInfoMap.get("pricePerNight");
+        Number capacityNum = (Number) roomInfoMap.get("capacity");
+        Number totalRoomsNum = (Number) roomInfoMap.get("totalRooms");
+        Number ownerIdNum = (Number) hotelInfo.get("ownerId");
+        Number hotelIdNum = (Number) hotelInfo.get("id");
+        if (priceNum == null || capacityNum == null || totalRoomsNum == null
+                || ownerIdNum == null || hotelIdNum == null) {
+            throw new HttpException(502, "DOWNSTREAM_ERROR", "Phản hồi hotel-service thiếu trường dữ liệu", Map.of());
+        }
+        long price = priceNum.longValue();
+        int capacity = capacityNum.intValue();
+        int totalRooms = totalRoomsNum.intValue();
+        long ownerId = ownerIdNum.longValue();
+        long hotelId = hotelIdNum.longValue();
+        String hotelName = (String) hotelInfo.get("name");
+        String roomName = (String) roomInfoMap.get("name");
+        if (guests > capacity) {
+            throw new HttpException(422, "GUESTS_EXCEED_CAPACITY", "Số khách vượt sức chứa loại phòng", Map.of());
+        }
+
+        long totalAmount = price * nights;
+        Instant holdExpires = Instant.now().plusSeconds(HOLD_SECONDS);
+        long bookingId;
+        Instant createdAt;
+        Instant updatedAt;
+
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS)) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement insertBooking = conn.prepareStatement(
+                        "INSERT INTO bookings " +
+                        "(user_id, hotel_id, owner_id, room_type_id, hotel_name, room_type_name, " +
+                        " check_in, check_out, nights, guests, price_per_night, total_amount, " +
+                        " guest_name, guest_phone, status, hold_expires_at) " +
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        Statement.RETURN_GENERATED_KEYS)) {
+                    insertBooking.setLong(1, Long.parseLong(id.userId));
+                    insertBooking.setLong(2, hotelId);
+                    insertBooking.setLong(3, ownerId);
+                    insertBooking.setLong(4, roomTypeId);
+                    insertBooking.setString(5, hotelName);
+                    insertBooking.setString(6, roomName);
+                    insertBooking.setDate(7, Date.valueOf(checkIn));
+                    insertBooking.setDate(8, Date.valueOf(checkOut));
+                    insertBooking.setInt(9, (int) nights);
+                    insertBooking.setInt(10, guests);
+                    insertBooking.setLong(11, price);
+                    insertBooking.setLong(12, totalAmount);
+                    insertBooking.setString(13, guestName);
+                    insertBooking.setString(14, guestPhone);
+                    insertBooking.setString(15, "HOLD");
+                    insertBooking.setTimestamp(16, Timestamp.from(holdExpires));
+                    insertBooking.executeUpdate();
+                    try (ResultSet rs = insertBooking.getGeneratedKeys()) {
+                        if (!rs.next()) throw new SQLException("Không lấy được booking id");
+                        bookingId = rs.getLong(1);
+                    }
+                }
+                // Lấy created_at/updated_at do DB sinh để trả đủ đối tượng Booking
+                try (PreparedStatement getTs = conn.prepareStatement(
+                        "SELECT created_at, updated_at FROM bookings WHERE id = ?")) {
+                    getTs.setLong(1, bookingId);
+                    try (ResultSet trs = getTs.executeQuery()) {
+                        if (!trs.next()) throw new SQLException("Không đọc được booking vừa tạo");
+                        createdAt = trs.getTimestamp("created_at").toInstant();
+                        updatedAt = trs.getTimestamp("updated_at").toInstant();
+                    }
+                }
+                try (PreparedStatement insertNight = conn.prepareStatement(
+                        "INSERT INTO booking_nights (booking_id, room_type_id, stay_date) VALUES (?,?,?)");
+                     // Tạo sẵn hàng tồn kho cho đêm chưa có (total lấy từ hotel-service).
+                     PreparedStatement upsertInv = conn.prepareStatement(
+                        "INSERT INTO room_inventory (room_type_id, stay_date, total, booked) " +
+                        "VALUES (?,?,?,0) ON CONFLICT (room_type_id, stay_date) DO NOTHING");
+                     // UPDATE CÓ ĐIỀU KIỆN booked < total là chốt chặn chống bán quá phòng:
+                     // nếu đêm đã đầy, điều kiện sai → affected = 0 → rollback toàn bộ,
+                     // không bao giờ để booking được tạo mà thiếu một đêm nào đó.
+                     PreparedStatement updateInv = conn.prepareStatement(
+                        "UPDATE room_inventory SET booked = booked + 1 " +
+                        "WHERE room_type_id=? AND stay_date=? AND booked < total")) {
+                    // Duyệt từng đêm THEO THỨ TỪ NGÀY TĂNG DẦN: mọi transaction đồng thời
+                    // đều khoá các hàng room_inventory theo cùng một thứ tự nên không
+                    // khoá chéo nhau → không xảy ra deadlock.
+                    LocalDate day = checkIn;
+                    while (day.isBefore(checkOut)) {
+                        upsertInv.setLong(1, roomTypeId);
+                        upsertInv.setDate(2, Date.valueOf(day));
+                        upsertInv.setInt(3, totalRooms);
+                        upsertInv.executeUpdate();
+                        insertNight.setLong(1, bookingId);
+                        insertNight.setLong(2, roomTypeId);
+                        insertNight.setDate(3, Date.valueOf(day));
+                        insertNight.executeUpdate();
+                        updateInv.setLong(1, roomTypeId);
+                        updateInv.setDate(2, Date.valueOf(day));
+                        int affected = updateInv.executeUpdate();
+                        if (affected == 0) {
+                            // Đêm này hết phòng: trả 409, connection đóng sẽ rollback
+                            // toàn bộ transaction (booking + các đêm đã tăng dở bị huỷ).
+                            throw new HttpException(409, "ROOM_UNAVAILABLE",
+                                    "Không đủ phòng cho mọi đêm", Map.of());
+                        }
+                        day = day.plusDays(1);
+                    }
+                }
+                conn.commit();
+            } catch (Exception tx) {
+                // Mọi lỗi trong transaction: rollback toàn bộ rồi mới ném tiếp
+                try { conn.rollback(); } catch (SQLException ignore) {}
+                throw tx;
+            }
+        } catch (HttpException he) {
+            throw he;
+        } catch (Exception db) {
+            throw new RuntimeException("Lỗi DB khi tạo booking", db);
+        }
+
+        // Đối tượng Booking đúng hợp đồng (đủ 18 trường, thời điểm ISO UTC có Z)
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("id", bookingId);
+        resp.put("userId", Long.parseLong(id.userId));
+        resp.put("hotelId", hotelId);
+        resp.put("hotelName", hotelName);
+        resp.put("roomTypeId", roomTypeId);
+        resp.put("roomTypeName", roomName);
+        resp.put("checkIn", checkIn.toString());
+        resp.put("checkOut", checkOut.toString());
+        resp.put("nights", nights);
+        resp.put("guests", guests);
+        resp.put("pricePerNight", price);
+        resp.put("totalAmount", totalAmount);
+        resp.put("guestName", guestName);
+        resp.put("guestPhone", guestPhone);
+        resp.put("status", "HOLD");
+        resp.put("holdExpiresAt", isoZ(holdExpires));
+        resp.put("createdAt", isoZ(createdAt));
+        resp.put("updatedAt", isoZ(updatedAt));
+        Server.sendJson(exchange, 201, resp);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /bookings — danh sách booking của chính người dùng
+    // ------------------------------------------------------------------
+
+    private void handleListBookings(HttpExchange exchange) throws IOException, HttpException {
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireGuest();
+
+        // Bộ lọc ?status= tuỳ chọn: giá trị không nằm trong danh sách → 400
+        String statusFilter = null;
+        String query = exchange.getRequestURI().getRawQuery();
+        if (query != null && !query.isBlank()) {
+            for (String part : query.split("&")) {
+                int eq = part.indexOf('=');
+                String key = eq < 0 ? part : part.substring(0, eq);
+                String value = eq < 0 ? "" : part.substring(eq + 1);
+                if (key.equals("status")) {
+                    statusFilter = value;
+                }
+            }
+        }
+        if (statusFilter != null && !VALID_STATUSES.contains(statusFilter)) {
+            throw new HttpException(400, "VALIDATION_ERROR",
+                    "status không hợp lệ (HOLD, OTP_SENT, CONFIRMED, CANCELLED, EXPIRED, FAILED)", Map.of());
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        String sql = "SELECT * FROM bookings WHERE user_id = ?" +
+                (statusFilter != null ? " AND status = ?" : "") +
+                " ORDER BY created_at DESC, id DESC";
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, Long.parseLong(id.userId));
+            if (statusFilter != null) ps.setString(2, statusFilter);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    items.add(mapBooking(rs));
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi đọc danh sách booking", e);
+        }
+        Map<String, Object> resp = new LinkedHashMap<>();
+        resp.put("items", items);
+        Server.sendJson(exchange, 200, resp);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /bookings/{id} — chi tiết booking của chính người dùng
+    // ------------------------------------------------------------------
+
+    private void handleGetBooking(HttpExchange exchange, String idSegment) throws IOException, HttpException {
+        Identity id = Identity.fromHeaders(exchange);
+        id.requireGuest();
+
+        // id không phải số: coi như không tồn tại → 404 (không phải 400,
+        // vì hợp đồng quy định id sai định dạng trả 404 để không lộ dữ liệu)
+        long bookingId;
+        try {
+            bookingId = Long.parseLong(idSegment);
+        } catch (NumberFormatException e) {
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+
+        Map<String, Object> booking = null;
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+             PreparedStatement ps = conn.prepareStatement("SELECT * FROM bookings WHERE id = ?")) {
+            ps.setLong(1, bookingId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    booking = mapBooking(rs);
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("Lỗi DB khi đọc booking", e);
+        }
+        // Không tồn tại HOẶC của người khác: đều 404 để không lộ sự tồn tại của booking
+        if (booking == null || !String.valueOf(booking.get("userId")).equals(id.userId)) {
+            throw new HttpException(404, "NOT_FOUND", "Không tìm thấy booking", Map.of());
+        }
+        Server.sendJson(exchange, 200, booking);
+    }
+
+    /**
+     * Chuyển một dòng bảng bookings thành đối tượng Booking đúng hợp đồng
+     * (đủ 18 trường, timestamp ISO UTC có chữ Z, trường rỗng trả null).
+     * Dùng chung cho POST, GET list và GET detail.
+     */
+    static Map<String, Object> mapBooking(ResultSet rs) throws SQLException {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("id", rs.getLong("id"));
+        b.put("userId", rs.getLong("user_id"));
+        b.put("hotelId", rs.getLong("hotel_id"));
+        b.put("hotelName", rs.getString("hotel_name"));
+        b.put("roomTypeId", rs.getLong("room_type_id"));
+        b.put("roomTypeName", rs.getString("room_type_name"));
+        b.put("checkIn", rs.getDate("check_in").toString());
+        b.put("checkOut", rs.getDate("check_out").toString());
+        b.put("nights", rs.getInt("nights"));
+        b.put("guests", rs.getInt("guests"));
+        b.put("pricePerNight", rs.getLong("price_per_night"));
+        b.put("totalAmount", rs.getLong("total_amount"));
+        b.put("guestName", rs.getString("guest_name"));
+        b.put("guestPhone", rs.getString("guest_phone"));
+        b.put("status", rs.getString("status"));
+        Timestamp holdExp = rs.getTimestamp("hold_expires_at");
+        b.put("holdExpiresAt", holdExp == null ? null : isoZ(holdExp.toInstant()));
+        b.put("createdAt", isoZ(rs.getTimestamp("created_at").toInstant()));
+        b.put("updatedAt", isoZ(rs.getTimestamp("updated_at").toInstant()));
+        return b;
+    }
+
+    // ------------------------------------------------------------------
+    // releaseBooking — nhả phòng gắn với cập nhật trạng thái có điều kiện
+    // ------------------------------------------------------------------
+
+    /**
+     * Chuyển booking sang {@code newStatus} nếu trạng thái hiện tại nằm trong
+     * {@code allowedFrom}, rồi nhả tồn kho của booking đó. Trả về true nếu
+     * chính lời gọi này thực hiện được việc chuyển trạng thái + nhả phòng.
+     *
+     * VÌ SAO NHẢ PHÒNG PHẢI GẮN VỚI CẬP NHẬT TRẠNG THÁI CÓ ĐIỀU KIỆN:
+     * job hết hạn (HoldSweeper), cancel và bù trừ (compensation) có thể chạy
+     * SONG SONG trên cùng một booking. Việc trừ booked (booked - 1) KHÔNG
+     * idempotent: trừ hai lần là mất tồn kho. Nên ta lấy việc UPDATE bookings
+     * WHERE status IN (...) làm "giải thưởng": chỉ MỘT transaction duy nhất
+     * khoá được dòng booking và thấy affected = 1; các transaction kia thấy
+     * affected = 0 (trạng thái đã đổi) và KHÔNG được trừ tồn kho. Như vậy
+     * gọi hai lần hay 10 luồng cùng lúc thì tồn kho cũng chỉ được nhả đúng một lần.
+     *
+     * Các đêm được trừ theo THỨ TỰ NGÀY TĂNG DẦN — cùng thứ tự khoá với lúc
+     * giữ chỗ nên không khoá chéo → không deadlock. Không gọi mạng bên trong
+     * hàm này; kết nối được mở và đóng gọn trong hàm.
+     */
+    public static boolean releaseBooking(long bookingId, String newStatus, Collection<String> allowedFrom) {
+        if (allowedFrom.isEmpty()) {
+            throw new IllegalArgumentException("allowedFrom không được rỗng");
+        }
+        String placeholders = String.join(",", Collections.nCopies(allowedFrom.size(), "?"));
+        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASS)) {
+            conn.setAutoCommit(false);
+            try {
+                int updated;
+                // UPDATE CÓ ĐIỀU KIỆN: dòng booking bị khoá cho tới commit/rollback,
+                // nên chỉ một transaction đồng thời thắng; kẻ thua thấy affected = 0.
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE bookings SET status = ?, updated_at = now() " +
+                        "WHERE id = ? AND status IN (" + placeholders + ")")) {
+                    ps.setString(1, newStatus);
+                    ps.setLong(2, bookingId);
+                    int i = 3;
+                    for (String from : allowedFrom) {
+                        ps.setString(i++, from);
+                    }
+                    updated = ps.executeUpdate();
+                }
+                if (updated != 1) {
+                    // Thua cuộc (ai đó đã đổi trạng thái trước): không nhả phòng,
+                    // rollback để nhả khoá ngay.
+                    conn.rollback();
+                    return false;
+                }
+                // Chỉ người thắng cuộc tới được đây: đọc các đêm theo ngày tăng dần
+                List<long[]> nights = new ArrayList<>(); // [roomTypeId, epochDay]
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT room_type_id, stay_date FROM booking_nights " +
+                        "WHERE booking_id = ? ORDER BY stay_date ASC")) {
+                    ps.setLong(1, bookingId);
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            nights.add(new long[]{rs.getLong(1), rs.getDate(2).toLocalDate().toEpochDay()});
+                        }
+                    }
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE room_inventory SET booked = booked - 1 " +
+                        "WHERE room_type_id = ? AND stay_date = ? AND booked > 0")) {
+                    for (long[] night : nights) {
+                        ps.setLong(1, night[0]);
+                        ps.setDate(2, Date.valueOf(LocalDate.ofEpochDay(night[1])));
+                        ps.executeUpdate();
+                    }
+                }
+                conn.commit();
+                return true;
+            } catch (Exception tx) {
+                try { conn.rollback(); } catch (SQLException ignore) {}
+                throw tx;
+            }
+        } catch (Exception e) {
+            throw new RuntimeException("Lỗi DB khi nhả booking " + bookingId, e);
         }
     }
 }

@@ -2,6 +2,9 @@ services:
   booking-service:
     ports:
       - "8003:8003"
+    # Chu kỳ quét booking hết hạn = 10 giây để test nhanh (base dùng 60)
+    environment:
+      HOLD_SWEEP_SECONDS: "10"
   payment-service:
     ports:
       - "8004:8004"

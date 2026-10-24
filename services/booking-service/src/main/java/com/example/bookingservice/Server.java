@@ -40,6 +40,8 @@ public class Server {
         server.setExecutor(Executors.newFixedThreadPool(THREAD_POOL_SIZE));
         System.out.println("Booking‑service started on port " + port + " at " + Instant.now());
         server.start();
+        // Job nền tự động hết hạn giữ chỗ (HOLD/OTP_SENT quá hạn → EXPIRED + nhả phòng)
+        new HoldSweeper().start();
     }
 
     /** Simple health check */
