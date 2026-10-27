@@ -35,15 +35,21 @@ function makeApiError(status, error, code, details) {
   err.status = status;
   err.code = code || 'UNKNOWN';
   err.details = details || {};
+  err.isNetworkOr503 =
+    status === 0 ||
+    status === 503 ||
+    code === 'NETWORK_ERROR' ||
+    code === 'TIMEOUT' ||
+    code === 'SERVICE_UNAVAILABLE';
   return err;
 }
 
-// Khi gặp 401: token thiếu/sai/hết hạn -> xoá phiên và về trang đăng nhập.
+// Khi gặp 401: token thiếu/sai/hết hạn -> xoá phiên và về trang đăng nhập có thông báo.
 // Tránh tự chuyển hướng nếu đang ở trang login (ví dụ sai mật khẩu).
 function handleUnauthorized() {
   clearSession();
   if (window.location.pathname !== '/login') {
-    window.location.replace('/login');
+    window.location.replace('/login?expired=1');
   }
 }
 
@@ -69,9 +75,9 @@ export async function apiFetch(path, { method = 'GET', body, auth = true } = {})
     });
   } catch (e) {
     if (e.name === 'AbortError') {
-      throw makeApiError(0, 'Hết thời gian chờ máy chủ (20 giây), vui lòng thử lại', 'TIMEOUT');
+      throw makeApiError(0, 'Hết thời gian chờ phản hồi từ máy chủ (20 giây). Vui lòng thử lại.', 'TIMEOUT');
     }
-    throw makeApiError(0, 'Không thể kết nối tới máy chủ, vui lòng thử lại sau', 'NETWORK_ERROR');
+    throw makeApiError(0, 'Mất kết nối mạng hoặc không thể tới máy chủ. Vui lòng kiểm tra lại đường truyền.', 'NETWORK_ERROR');
   } finally {
     clearTimeout(timer);
   }
@@ -88,8 +94,75 @@ export async function apiFetch(path, { method = 'GET', body, auth = true } = {})
     if (res.status === 401 && auth) {
       handleUnauthorized();
     }
-    throw makeApiError(res.status, data && data.error, data && data.code, data && data.details);
+    const defaultMsg =
+      res.status === 503
+        ? 'Dịch vụ tạm thời quá tải hoặc đang bảo trì (503). Vui lòng bấm thử lại.'
+        : data && data.error;
+    const code = (data && data.code) || (res.status === 503 ? 'SERVICE_UNAVAILABLE' : 'UNKNOWN');
+    throw makeApiError(res.status, defaultMsg, code, data && data.details);
   }
 
   return data;
 }
+
+// ----- Các hàm gọi API cụ thể (tất cả đều đi qua apiFetch ở trên) -----
+
+// Nối tham số query, bỏ qua giá trị rỗng/undefined
+function qs(params) {
+  const search = new URLSearchParams();
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v !== undefined && v !== null && v !== '') search.set(k, v);
+  }
+  const s = search.toString();
+  return s ? `?${s}` : '';
+}
+
+export const api = {
+  // auth
+  login: (username, password) =>
+    apiFetch('/auth/login', { method: 'POST', body: { username, password }, auth: false }),
+  getMe: () => apiFetch('/users/me'),
+
+  // khách sạn (công khai)
+  listHotels: ({ city, checkIn, checkOut, guests } = {}) =>
+    apiFetch(`/hotels${qs({ city, checkIn, checkOut, guests })}`),
+  getHotel: (id) => apiFetch(`/hotels/${id}`),
+  getRoomTypes: (id, { checkIn, checkOut } = {}) =>
+    apiFetch(`/hotels/${id}/room-types${qs({ checkIn, checkOut })}`),
+
+  // booking (GUEST)
+  createBooking: (body) => apiFetch('/bookings', { method: 'POST', body }),
+  getBookings: (status) => apiFetch(`/bookings${qs({ status })}`),
+  getBooking: (id) => apiFetch(`/bookings/${id}`),
+  confirmBooking: (id) => apiFetch(`/bookings/${id}/confirm`, { method: 'POST' }),
+  verifyOtp: (id, otp) => apiFetch(`/bookings/${id}/verify-otp`, { method: 'POST', body: { otp } }),
+  cancelBooking: (id) => apiFetch(`/bookings/${id}/cancel`, { method: 'POST' }),
+
+  // ví (payment)
+  getWallet: () => apiFetch('/wallet'),
+  getTransactions: (limit = 20, offset = 0) =>
+    apiFetch(`/wallet/transactions${qs({ limit, offset })}`),
+  topup: (amount) => apiFetch('/wallet/topup', { method: 'POST', body: { amount } }),
+
+  // partner
+  getPartnerHotels: () => apiFetch('/partner/hotels'),
+  createPartnerHotel: (body) => apiFetch('/partner/hotels', { method: 'POST', body }),
+  updatePartnerHotel: (id, body) => apiFetch(`/partner/hotels/${id}`, { method: 'PUT', body }),
+  createPartnerRoomType: (hotelId, body) =>
+    apiFetch(`/partner/hotels/${hotelId}/room-types`, { method: 'POST', body }),
+  updatePartnerRoomType: (roomTypeId, body) =>
+    apiFetch(`/partner/room-types/${roomTypeId}`, { method: 'PUT', body }),
+  getPartnerHotelBookings: (hotelId, status) =>
+    apiFetch(`/partner/hotels/${hotelId}/bookings${qs({ status })}`),
+
+  // admin
+  getAdminHotels: (status) => apiFetch(`/admin/hotels${qs({ status })}`),
+  updateHotelStatus: (id, { status, rejectReason }) =>
+    apiFetch(`/admin/hotels/${id}/status`, {
+      method: 'PATCH',
+      body: rejectReason !== undefined ? { status, rejectReason } : { status },
+    }),
+  createPartner: (body) => apiFetch('/admin/partners', { method: 'POST', body }),
+  getAdminBookings: ({ status, hotelId } = {}) =>
+    apiFetch(`/admin/bookings${qs({ status, hotelId })}`),
+};

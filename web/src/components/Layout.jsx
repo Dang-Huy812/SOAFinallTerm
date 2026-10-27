@@ -14,6 +14,7 @@ const NAV_BY_ROLE = {
   ADMIN: [
     { to: '/admin/hotels', label: 'Duyệt khách sạn' },
     { to: '/admin/bookings', label: 'Tất cả booking' },
+    { to: '/admin/partners', label: 'Tạo đối tác' },
   ],
 };
 

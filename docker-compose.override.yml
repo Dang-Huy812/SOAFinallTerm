@@ -1,26 +1,25 @@
+# docker-compose.override.yml
+# File override chỉ dùng cho mục đích debug/phát triển cục bộ (expose cổng nội bộ của các backend service).
+# Môi trường chạy chuẩn hoàn toàn tự chứa trong docker-compose.yml (truy cập qua web: 3000, gateway: 8080, mailpit: 8025).
+
 services:
-  booking-service:
-    ports:
-      - "8003:8003"
-    # Chu kỳ quét booking hết hạn = 10 giây để test nhanh (base dùng 60)
-    environment:
-      HOLD_SWEEP_SECONDS: "10"
-  payment-service:
-    ports:
-      - "8004:8004"
   auth-service:
     ports:
       - "8001:8001"
-  otp-service:
-    ports:
-      - "8005:8005"
+
   hotel-service:
     ports:
       - "8002:8002"
-  mailpit:
-    image: axllent/mailpit:latest
-    container_name: mailpit
-    restart: unless-stopped
+
+  booking-service:
     ports:
-      - "1025:1025" # SMTP server
-      - "8025:8025" # Web UI & REST API
+      - "8003:8003"
+
+  payment-service:
+    ports:
+      - "8004:8004"
+
+  otp-service:
+    ports:
+      - "8005:8005"
+

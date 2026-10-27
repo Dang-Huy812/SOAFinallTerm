@@ -1041,9 +1041,9 @@ public class BookingHandler implements HttpHandler {
             sendBookingsQuery(exchange, "hotel_id = ?", ps -> ps.setLong(1, hotelId),
                     statusFilter, ps -> { if (statusFilter != null) ps.setString(2, statusFilter); });
         } else {
-            // Không lọc theo hotelId: điều kiện trung tính, không bind tham số hotel
+            // Không lọc theo hotelId (1=1): chỉ có duy nhất 1 tham số status nếu có lọc status -> index là 1
             sendBookingsQuery(exchange, "1=1", ps -> {},
-                    statusFilter, ps -> { if (statusFilter != null) ps.setString(2, statusFilter); });
+                    statusFilter, ps -> { if (statusFilter != null) ps.setString(1, statusFilter); });
         }
     }
 

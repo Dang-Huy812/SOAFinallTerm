@@ -53,6 +53,31 @@ export function Alert({ kind = 'error', children }) {
   );
 }
 
+// Khối thông báo lỗi thân thiện kèm nút thử lại khi mất mạng hoặc gặp 503
+export function ErrorState({ error, onRetry, className = '' }) {
+  if (!error) return null;
+  const msg = typeof error === 'string' ? error : error.message || 'Đã xảy ra lỗi.';
+  return (
+    <div className={`space-y-3 ${className}`}>
+      <Alert kind="error">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <span>{msg}</span>
+          {onRetry && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="!py-1 !px-2.5 !text-xs self-start sm:self-auto shrink-0 !border-red-300 hover:!bg-red-100"
+              onClick={onRetry}
+            >
+              Thử lại
+            </Button>
+          )}
+        </div>
+      </Alert>
+    </div>
+  );
+}
+
 export function Spinner({ label = 'Đang tải...' }) {
   return (
     <div className="flex items-center justify-center gap-3 py-10 text-sm text-slate-500">
@@ -81,8 +106,29 @@ export function StatusBadge({ value }) {
   return <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{value}</span>;
 }
 
-// Định dạng tiền VND dạng số nguyên có dấu chấm ngăn cách
-export function formatVND(amount) {
-  if (amount === null || amount === undefined) return '-';
-  return `${amount.toLocaleString('vi-VN')} ₫`;
+export function Modal({ isOpen, onClose, title, children }) {
+  if (!isOpen) return null;
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <Card className="max-h-[90vh] w-full max-w-lg overflow-y-auto p-6">
+        <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+          <h2 className="text-lg font-bold text-slate-800">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-lg font-semibold text-slate-400 hover:text-slate-600"
+          >
+            ✕
+          </button>
+        </div>
+        {children}
+      </Card>
+    </div>
+  );
 }
+
+// Định dạng tiền/ngày nằm ở src/utils/format.js (formatVND, formatDate, ...)

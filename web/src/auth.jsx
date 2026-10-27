@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState } from 'react';
-import { apiFetch, clearSession, getToken, getUser, saveSession } from './api.js';
+import { api, clearSession, getToken, getUser, saveSession } from './api.js';
 
 // Context lưu phiên đăng nhập; giá trị gốc đọc từ sessionStorage để F5 không mất.
 const AuthContext = createContext(null);
@@ -17,13 +17,9 @@ export function AuthProvider({ children }) {
 
   const value = useMemo(() => {
     async function login(username, password) {
-      // auth: false vì lỗi 401 của chính trang đăng nhập (sai mật khẩu)
-      // chỉ hiển thị thông điệp, không cần đăng xuất
-      const data = await apiFetch('/auth/login', {
-        method: 'POST',
-        body: { username, password },
-        auth: false,
-      });
+      // api.login đã đặt auth:false: lỗi 401 của chính trang đăng nhập
+      // (sai mật khẩu) chỉ hiển thị thông điệp, không cần đăng xuất
+      const data = await api.login(username, password);
       saveSession(data.token, data.user);
       setToken(data.token);
       setUser(data.user);

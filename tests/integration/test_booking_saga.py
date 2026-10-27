@@ -354,6 +354,7 @@ def main():
     # ---------------- S5: hold hết hạn -> 410 + EXPIRED ----------------
     print("\nS5: hold hết hạn -> 410 HOLD_EXPIRED, booking về EXPIRED, tồn kho nhả về 0")
     b3 = new_booking(tok_g1, base_day + timedelta(days=16))
+    ci3 = psql_scalar(f"SELECT check_in FROM bookings WHERE id = {int(b3)}")
     psql_scalar(f"UPDATE bookings SET hold_expires_at = now() - interval '1 second' WHERE id = {int(b3)}")
     code5, body5 = call("POST", f"/bookings/{b3}/confirm", None, tok_g1)
     check("S5a. HTTP 410 + code HOLD_EXPIRED",
@@ -362,7 +363,7 @@ def main():
           f"status={booking_status(b3)}")
     booked = psql_scalar(
         f"SELECT COALESCE(SUM(booked),0) FROM room_inventory WHERE room_type_id = {int(rt['id'])} "
-        f"AND stay_date = '{(base_day + timedelta(days=16)).isoformat()}'")
+        f"AND stay_date = '{ci3}'")
     check("S5c. Tồn kho đêm đã giữ được nhả về 0", booked == "0", f"booked={booked}")
 
     # ---------------- S6: số dư không đủ -> 422, vẫn HOLD ----------------
@@ -411,6 +412,7 @@ def main():
 
     # ---------------- S8 (b): OTP sai ----------------
     print("\nS8 (b): OTP sai -> 400 OTP_INVALID remainingAttempts giảm dần, sai 5 lần -> 429 OTP_LOCKED")
+    ensure_balance(tok_g1, price)
     b_b = new_booking(tok_g1, base_day + timedelta(days=40))
     c, _ = call("POST", f"/bookings/{b_b}/confirm", None, tok_g1)
     assert c == 200, f"confirm thất bại: {c}"
@@ -464,6 +466,7 @@ def main():
     nights_b = max(1, bal3 // price)
     b_d1 = new_booking(tok_g3, base_day + timedelta(days=64), nights=1)
     b_d2 = new_booking(tok_g3, base_day + timedelta(days=72), nights=nights_b)
+    ci_d2 = psql_scalar(f"SELECT check_in FROM bookings WHERE id = {int(b_d2)}")
     c, _ = call("POST", f"/bookings/{b_d1}/confirm", None, tok_g3)
     assert c == 200
     otp_d1 = find_otp_in_mailpit(email_g3)
@@ -480,8 +483,8 @@ def main():
     check("S10c. Booking B thành FAILED", booking_status(b_d2) == "FAILED", f"status={booking_status(b_d2)}")
     booked = psql_scalar(
         f"SELECT COALESCE(SUM(booked),0) FROM room_inventory WHERE room_type_id = {int(rt['id'])} "
-        f"AND stay_date >= '{(base_day + timedelta(days=72)).isoformat()}' "
-        f"AND stay_date < '{(base_day + timedelta(days=72 + nights_b)).isoformat()}'")
+        f"AND stay_date >= '{ci_d2}' "
+        f"AND stay_date < '{(date.fromisoformat(ci_d2) + timedelta(days=nights_b)).isoformat()}'")
     check("S10d. Các đêm của B được nhả (booked về 0)", booked == "0", f"booked={booked}")
 
     # ---------------- S11 (e): đồng thời trên ví, 5 vòng ----------------

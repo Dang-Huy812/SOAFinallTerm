@@ -13,6 +13,8 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const isExpired = new URLSearchParams(location.search).get('expired') === '1';
+
   // Đã đăng nhập thì vào thẳng trang chủ của role
   if (token) {
     return <Navigate to={homePathForRole(user && user.role)} replace />;
@@ -59,6 +61,11 @@ export default function LoginPage() {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          {isExpired && !error && (
+            <Alert kind="info">
+              Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.
+            </Alert>
+          )}
           {error && <Alert kind="error">{error}</Alert>}
           <Button type="submit" className="w-full" disabled={submitting}>
             {submitting ? 'Đang đăng nhập...' : 'Đăng nhập'}
