@@ -102,31 +102,49 @@ func (l *IPRateLimiter) Stop() {
 	close(l.stopCleanup)
 }
 
-// GetClientIP trích xuất địa chỉ IP của client từ HTTP request
-func GetClientIP(r *http.Request) string {
-	// Lấy từ header X-Forwarded-For nếu có (trường hợp qua reverse proxy/nginx)
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		ip := strings.TrimSpace(parts[0])
-		if ip != "" {
-			return ip
-		}
+// isTrustedProxyHost kiểm tra host kết nối trực tiếp có thuộc dải IP riêng của
+// Docker/loopback hay không (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8).
+// Chỉ các reverse proxy mà ta kiểm soát (như nginx của web) mới nằm trong dải này.
+func isTrustedProxyHost(host string) bool {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsPrivate() || ip.IsLoopback()
+}
+
+// effectiveClientIP xác định IP của client để dùng cho rate limit.
+// BẢO MẬT: chỉ tin X-Forwarded-For / X-Real-IP khi kết nối TCP đến TRỰC TIẾP từ
+// dải IP riêng (Docker) hoặc loopback, tức là từ reverse proxy của hệ thống;
+// kết nối từ IP công khai thì LUÔN dùng RemoteAddr, bỏ qua hai header đó để
+// kẻ xấu không thể tự giả header né giới hạn đăng nhập.
+func effectiveClientIP(remoteAddr, xForwardedFor, xRealIP string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil || host == "" {
+		host = remoteAddr
 	}
 
-	// Lấy từ X-Real-IP nếu có
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
-	}
-
-	// Lấy từ RemoteAddr
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err == nil && host != "" {
+	if !isTrustedProxyHost(host) {
 		return host
 	}
 
-	if r.RemoteAddr != "" {
-		return r.RemoteAddr
+	if xff := strings.TrimSpace(xForwardedFor); xff != "" {
+		parts := strings.Split(xff, ",")
+		if ip := strings.TrimSpace(parts[0]); ip != "" {
+			return ip
+		}
 	}
+	if xri := strings.TrimSpace(xRealIP); xri != "" {
+		return xri
+	}
+	return host
+}
 
-	return "127.0.0.1"
+// GetClientIP trích xuất địa chỉ IP của client từ HTTP request
+func GetClientIP(r *http.Request) string {
+	return effectiveClientIP(
+		r.RemoteAddr,
+		r.Header.Get("X-Forwarded-For"),
+		r.Header.Get("X-Real-IP"),
+	)
 }
