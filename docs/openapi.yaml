@@ -1,0 +1,2675 @@
+openapi: 3.0.3
+info:
+  title: Hotel Booking API
+  description: >
+    Tài liệu đặc tả API chuẩn OpenAPI 3.0.3 cho hệ thống đặt phòng khách sạn theo kiến trúc Microservices.
+    Tất cả các endpoint công khai được định tuyến qua API Gateway tại tiền tố `/api`.
+  version: 1.0.0
+servers:
+  - url: /api
+    description: API Gateway
+tags:
+  - name: auth
+    description: Xác thực tài khoản và thông tin người dùng
+  - name: hotels
+    description: Tìm kiếm và xem thông tin khách sạn, loại phòng công khai
+  - name: partner
+    description: Nghiệp vụ dành cho Đối tác quản lý khách sạn và loại phòng
+  - name: admin
+    description: Nghiệp vụ quản trị hệ thống (tạo đối tác, duyệt khách sạn, tra cứu đặt phòng)
+  - name: bookings
+    description: Nghiệp vụ đặt phòng, giữ chỗ, xác thực OTP và huỷ phòng dành cho Khách hàng
+  - name: wallet
+    description: Quản lý số dư ví điện tử, lịch sử giao dịch và nạp tiền
+
+paths:
+  # ============================================================================
+  # TAG: auth
+  # ============================================================================
+  /auth/login:
+    post:
+      tags:
+        - auth
+      summary: Đăng nhập hệ thống
+      description: >
+        Xác thực người dùng bằng username và password.
+        Trả về JWT token có thời hạn 2 giờ (7200 giây) kèm thông tin tài khoản.
+        Đây là endpoint công khai, không yêu cầu xác thực token.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: guest1
+              password: "123456"
+      responses:
+        '200':
+          description: Đăng nhập thành công, trả về token và thông tin người dùng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              example:
+                token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                expiresIn: 7200
+                user:
+                  id: 4
+                  username: guest1
+                  fullName: Nguyễn Văn Khách 1
+                  role: GUEST
+        '400':
+          description: Dữ liệu gửi lên không đúng định dạng JSON hoặc thiếu trường bắt buộc
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Tên đăng nhập và mật khẩu không được để trống
+                code: VALIDATION_ERROR
+                details: {}
+        '401':
+          description: Sai thông tin đăng nhập (username hoặc password không đúng)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Tên đăng nhập hoặc mật khẩu không chính xác
+                code: INVALID_CREDENTIALS
+                details: {}
+        '429':
+          description: Vượt quá giới hạn tốc độ gọi API đăng nhập (20 lượt/phút)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.
+                code: RATE_LIMITED
+                details: {}
+
+  /users/me:
+    get:
+      tags:
+        - auth
+      summary: Lấy thông tin tài khoản hiện tại
+      description: Trả về thông tin hồ sơ của người dùng đang đăng nhập dựa trên token JWT gửi kèm.
+      operationId: getCurrentUser
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Thông tin hồ sơ người dùng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+              example:
+                id: 4
+                username: guest1
+                fullName: Nguyễn Văn Khách 1
+                phone: "0901234567"
+                email: guest1@example.com
+                role: GUEST
+        '401':
+          description: Thiếu token hoặc token không hợp lệ / hết hạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Thiếu hoặc sai thông tin xác thực
+                code: UNAUTHORIZED
+                details: {}
+
+  # ============================================================================
+  # TAG: hotels
+  # ============================================================================
+  /hotels:
+    get:
+      tags:
+        - hotels
+      summary: Tìm kiếm danh sách khách sạn công khai
+      description: >
+        Tìm kiếm các khách sạn có trạng thái APPROVED.
+        Có thể lọc theo thành phố (`city`), khoảng ngày lưu trú (`checkIn`, `checkOut`) và số lượng khách (`guests`).
+        Khi có ngày checkIn/checkOut, hệ thống sẽ phối hợp với booking-service kiểm tra tình trạng phòng trống thực tế
+        và chỉ trả về khách sạn còn phòng trống thoả mãn sức chứa, kèm giá thấp nhất (`fromPrice`).
+      operationId: searchHotels
+      parameters:
+        - name: city
+          in: query
+          description: Tên thành phố muốn tìm kiếm (ví dụ Đà Nẵng, Hà Nội)
+          required: false
+          schema:
+            type: string
+          example: Đà Nẵng
+        - name: checkIn
+          in: query
+          description: Ngày nhận phòng theo định dạng YYYY-MM-DD (phải đi cùng checkOut)
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-11-10"
+        - name: checkOut
+          in: query
+          description: Ngày trả phòng theo định dạng YYYY-MM-DD (phải sau checkIn)
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-11-12"
+        - name: guests
+          in: query
+          description: Số lượng khách lưu trú (số nguyên dương ≥ 1)
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          example: 2
+      responses:
+        '200':
+          description: Danh sách khách sạn thoả mãn điều kiện tìm kiếm
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelSearchResponse'
+              example:
+                items:
+                  - id: 1
+                    name: Sunrise Hotel Đà Nẵng
+                    city: Đà Nẵng
+                    address: 12 Võ Nguyên Giáp, Sơn Trà
+                    description: Khách sạn ven biển Đà Nẵng với view tuyệt đẹp.
+                    fromPrice: 850000
+        '400':
+          description: Tham số tìm kiếm không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu yêu cầu không hợp lệ
+                code: VALIDATION_ERROR
+                details: {}
+        '422':
+          description: Ngày nhận hoặc trả phòng không hợp lệ (ví dụ checkOut trước checkIn hoặc ngày trong quá khứ)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Ngày nhận/trả phòng không hợp lệ
+                code: INVALID_DATES
+                details: {}
+
+  /hotels/{id}:
+    get:
+      tags:
+        - hotels
+      summary: Xem thông tin chi tiết một khách sạn
+      description: Lấy thông tin chi tiết khách sạn theo ID. Chỉ trả về thông tin nếu khách sạn ở trạng thái APPROVED.
+      operationId: getHotelById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của khách sạn
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Thông tin chi tiết khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Hotel'
+              example:
+                id: 1
+                name: Sunrise Hotel Đà Nẵng
+                city: Đà Nẵng
+                address: 12 Võ Nguyên Giáp, Sơn Trà
+                description: Khách sạn ven biển Đà Nẵng với view tuyệt đẹp.
+        '404':
+          description: Khách sạn không tồn tại hoặc chưa được duyệt (không APPROVED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy khách sạn
+                code: NOT_FOUND
+                details: {}
+
+  /hotels/{id}/room-types:
+    get:
+      tags:
+        - hotels
+      summary: Xem danh sách loại phòng của khách sạn
+      description: >
+        Lấy danh sách các loại phòng thuộc khách sạn.
+        Nếu truyền thêm tham số `checkIn` và `checkOut`, trường `available` sẽ trả về số lượng phòng còn trống trong khoảng thời gian đó.
+        Nếu không truyền ngày, trường `available` trả về `null`.
+      operationId: getHotelRoomTypes
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của khách sạn
+          schema:
+            type: integer
+          example: 1
+        - name: checkIn
+          in: query
+          required: false
+          description: Ngày nhận phòng YYYY-MM-DD
+          schema:
+            type: string
+            format: date
+          example: "2026-11-10"
+        - name: checkOut
+          in: query
+          required: false
+          description: Ngày trả phòng YYYY-MM-DD
+          schema:
+            type: string
+            format: date
+          example: "2026-11-12"
+      responses:
+        '200':
+          description: Danh sách loại phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomTypeListResponse'
+              example:
+                items:
+                  - id: 1
+                    hotelId: 1
+                    name: Deluxe Sea View
+                    capacity: 2
+                    pricePerNight: 850000
+                    totalRooms: 5
+                    description: Phòng view biển tầng cao ban công thoáng mát.
+                    available: 4
+                  - id: 2
+                    hotelId: 1
+                    name: Family Suite
+                    capacity: 4
+                    pricePerNight: 1500000
+                    totalRooms: 3
+                    description: Căn hộ gia đình 2 phòng ngủ tiện nghi.
+                    available: 2
+        '404':
+          description: Không tìm thấy khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy khách sạn
+                code: NOT_FOUND
+                details: {}
+        '422':
+          description: Ngày nhận/trả phòng không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Ngày nhận/trả phòng không hợp lệ
+                code: INVALID_DATES
+                details: {}
+
+  # ============================================================================
+  # TAG: partner
+  # ============================================================================
+  /partner/hotels:
+    post:
+      tags:
+        - partner
+      summary: Đăng ký khách sạn mới
+      description: Đối tác tạo mới một khách sạn. Trạng thái khởi tạo luôn là PENDING chờ Quản trị viên duyệt.
+      operationId: createPartnerHotel
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateHotelRequest'
+            example:
+              name: Green Mountain Resort
+              city: Lâm Đồng
+              address: 45 Trần Phú, Đà Lạt
+              description: Khu nghỉ dưỡng sinh thái giữa rừng thông Đà Lạt.
+      responses:
+        '201':
+          description: Đăng ký khách sạn thành công (trạng thái PENDING)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelFull'
+              example:
+                id: 3
+                name: Green Mountain Resort
+                city: Lâm Đồng
+                address: 45 Trần Phú, Đà Lạt
+                description: Khu nghỉ dưỡng sinh thái giữa rừng thông Đà Lạt.
+                ownerId: 2
+                status: PENDING
+                rejectReason: null
+                createdAt: "2026-11-03T07:00:00Z"
+                updatedAt: "2026-11-03T07:00:00Z"
+        '400':
+          description: Body request thiếu trường hoặc sai định dạng JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu yêu cầu không hợp lệ
+                code: VALIDATION_ERROR
+                details: {}
+        '401':
+          description: Chưa đăng nhập hoặc token không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Quyền truy cập bị từ chối (chỉ dành cho vai trò PARTNER)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không đủ quyền truy cập
+                code: FORBIDDEN
+                details: {}
+        '422':
+          description: Dữ liệu vi phạm quy tắc nghiệp vụ (độ dài chuỗi quá giới hạn)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu không hợp lệ
+                code: VALIDATION_ERROR
+                details:
+                  name: Tên khách sạn không được vượt quá 200 ký tự
+
+    get:
+      tags:
+        - partner
+      summary: Danh sách khách sạn của đối tác
+      description: Trả về danh sách tất cả các khách sạn thuộc quyền sở hữu của đối tác đang đăng nhập.
+      operationId: getPartnerHotels
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Danh sách khách sạn của đối tác
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelFullListResponse'
+              example:
+                items:
+                  - id: 1
+                    name: Sunrise Hotel Đà Nẵng
+                    city: Đà Nẵng
+                    address: 12 Võ Nguyên Giáp, Sơn Trà
+                    description: Khách sạn ven biển Đà Nẵng.
+                    ownerId: 2
+                    status: APPROVED
+                    rejectReason: null
+                    createdAt: "2026-10-10T00:00:00Z"
+                    updatedAt: "2026-10-10T00:00:00Z"
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không đủ quyền PARTNER
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không đủ quyền truy cập
+                code: FORBIDDEN
+                details: {}
+
+  /partner/hotels/{id}:
+    put:
+      tags:
+        - partner
+      summary: Cập nhật thông tin khách sạn
+      description: >
+        Đối tác cập nhật thông tin khách sạn do mình sở hữu.
+        Nếu khách sạn trước đó ở trạng thái REJECTED, sau khi cập nhật thành công sẽ tự động chuyển về PENDING và xoá lý do từ chối.
+      operationId: updatePartnerHotel
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của khách sạn
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateHotelRequest'
+            example:
+              name: Sunrise Hotel & Spa Đà Nẵng
+              city: Đà Nẵng
+              address: 12 Võ Nguyên Giáp, Sơn Trà
+              description: Khách sạn ven biển Đà Nẵng nâng cấp dịch vụ Spa cao cấp.
+      responses:
+        '200':
+          description: Cập nhật thông tin khách sạn thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelFull'
+              example:
+                id: 1
+                name: Sunrise Hotel & Spa Đà Nẵng
+                city: Đà Nẵng
+                address: 12 Võ Nguyên Giáp, Sơn Trà
+                description: Khách sạn ven biển Đà Nẵng nâng cấp dịch vụ Spa cao cấp.
+                ownerId: 2
+                status: APPROVED
+                rejectReason: null
+                createdAt: "2026-10-10T00:00:00Z"
+                updatedAt: "2026-11-03T07:15:00Z"
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không phải chủ sở hữu khách sạn hoặc không phải PARTNER
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bạn không phải chủ sở hữu khách sạn này
+                code: FORBIDDEN
+                details: {}
+        '404':
+          description: Không tìm thấy khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy khách sạn
+                code: NOT_FOUND
+                details: {}
+        '422':
+          description: Dữ liệu gửi lên không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu không hợp lệ
+                code: VALIDATION_ERROR
+                details: {}
+
+  /partner/hotels/{id}/room-types:
+    post:
+      tags:
+        - partner
+      summary: Thêm loại phòng mới cho khách sạn
+      description: Đối tác tạo loại phòng mới cho khách sạn thuộc sở hữu của mình.
+      operationId: createPartnerRoomType
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của khách sạn
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoomTypeRequest'
+            example:
+              name: Executive Ocean View
+              capacity: 2
+              pricePerNight: 1200000
+              totalRooms: 4
+              description: Phòng cao cấp tầng thượng nhìn toàn cảnh biển.
+      responses:
+        '201':
+          description: Thêm loại phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomType'
+              example:
+                id: 4
+                hotelId: 1
+                name: Executive Ocean View
+                capacity: 2
+                pricePerNight: 1200000
+                totalRooms: 4
+                description: Phòng cao cấp tầng thượng nhìn toàn cảnh biển.
+                available: null
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không phải chủ sở hữu khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bạn không phải chủ sở hữu khách sạn này
+                code: FORBIDDEN
+                details: {}
+        '404':
+          description: Không tìm thấy khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy khách sạn
+                code: NOT_FOUND
+                details: {}
+        '422':
+          description: Sức chứa, giá tiền hoặc số lượng phòng không đúng quy định
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Sức chứa phải từ 1 đến 10 người
+                code: VALIDATION_ERROR
+                details: {}
+
+  /partner/room-types/{id}:
+    put:
+      tags:
+        - partner
+      summary: Cập nhật thông tin loại phòng
+      description: Đối tác chỉnh sửa cấu hình loại phòng (tên, sức chứa, giá tiền, tổng số phòng).
+      operationId: updatePartnerRoomType
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của loại phòng
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRoomTypeRequest'
+            example:
+              name: Deluxe Sea View VIP
+              capacity: 2
+              pricePerNight: 950000
+              totalRooms: 5
+              description: Đã nâng cấp nội thất giường cao cấp.
+      responses:
+        '200':
+          description: Cập nhật loại phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomType'
+              example:
+                id: 1
+                hotelId: 1
+                name: Deluxe Sea View VIP
+                capacity: 2
+                pricePerNight: 950000
+                totalRooms: 5
+                description: Đã nâng cấp nội thất giường cao cấp.
+                available: null
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không phải chủ sở hữu loại phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bạn không phải chủ sở hữu loại phòng này
+                code: FORBIDDEN
+                details: {}
+        '404':
+          description: Không tìm thấy loại phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy loại phòng
+                code: NOT_FOUND
+                details: {}
+        '422':
+          description: Dữ liệu cập nhật loại phòng không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Giá mỗi đêm phải là số nguyên dương
+                code: VALIDATION_ERROR
+                details: {}
+
+  /partner/hotels/{id}/bookings:
+    get:
+      tags:
+        - partner
+      summary: Xem danh sách đặt phòng tại khách sạn của đối tác
+      description: Đối tác xem toàn bộ đơn đặt phòng tại một khách sạn thuộc sở hữu của mình, hỗ trợ lọc theo trạng thái.
+      operationId: getPartnerHotelBookings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của khách sạn
+          schema:
+            type: integer
+          example: 1
+        - name: status
+          in: query
+          required: false
+          description: Lọc theo trạng thái đơn đặt phòng
+          schema:
+            type: string
+            enum: [HOLD, OTP_SENT, CONFIRMED, CANCELLED, EXPIRED, FAILED]
+          example: CONFIRMED
+      responses:
+        '200':
+          description: Danh sách đơn đặt phòng tại khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingListResponse'
+              example:
+                items:
+                  - id: 101
+                    userId: 4
+                    hotelId: 1
+                    hotelName: Sunrise Hotel Đà Nẵng
+                    roomTypeId: 1
+                    roomTypeName: Deluxe Sea View
+                    checkIn: "2026-11-10"
+                    checkOut: "2026-11-12"
+                    nights: 2
+                    guests: 2
+                    pricePerNight: 850000
+                    totalAmount: 1700000
+                    guestName: Nguyễn Văn Khách 1
+                    guestPhone: "0901234567"
+                    status: CONFIRMED
+                    holdExpiresAt: null
+                    createdAt: "2026-11-03T07:10:00Z"
+                    updatedAt: "2026-11-03T07:12:00Z"
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không phải chủ sở hữu khách sạn hoặc không phải PARTNER
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bạn không phải chủ sở hữu khách sạn này
+                code: FORBIDDEN
+                details: {}
+        '404':
+          description: Khách sạn không tồn tại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy khách sạn
+                code: NOT_FOUND
+                details: {}
+
+  # ============================================================================
+  # TAG: admin
+  # ============================================================================
+  /admin/partners:
+    post:
+      tags:
+        - admin
+      summary: Tạo tài khoản Đối tác mới
+      description: Dành riêng cho ADMIN để tạo mới tài khoản có vai trò PARTNER. Mật khẩu được băm an toàn bằng Bcrypt.
+      operationId: createPartnerAccount
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePartnerRequest'
+            example:
+              username: partner_danang
+              password: secretPassword123
+              fullName: Công ty Cổ phần Khách sạn Miền Trung
+              phone: "0912345678"
+              email: partner_danang@example.com
+      responses:
+        '201':
+          description: Tạo tài khoản đối tác thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+              example:
+                id: 10
+                username: partner_danang
+                fullName: Công ty Cổ phần Khách sạn Miền Trung
+                phone: "0912345678"
+                email: partner_danang@example.com
+                role: PARTNER
+        '400':
+          description: Thiếu trường bắt buộc hoặc sai định dạng JSON
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Thiếu trường bắt buộc hoặc sai kiểu dữ liệu
+                code: VALIDATION_ERROR
+                details: {}
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Thiếu hoặc sai thông tin xác thực
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Quyền truy cập bị từ chối (chỉ ADMIN mới được thực hiện)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bạn không có quyền thực hiện thao tác này
+                code: FORBIDDEN
+                details: {}
+        '409':
+          description: Trùng lặp username hoặc email đã tồn tại trong hệ thống
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Tên đăng nhập đã tồn tại
+                code: USERNAME_EXISTS
+                details: {}
+        '422':
+          description: Dữ liệu không thỏa mãn độ dài quy định (username 3-50, password >= 6, phone 9-11 số)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu không hợp lệ
+                code: VALIDATION_ERROR
+                details:
+                  username: Tên đăng nhập phải từ 3 đến 50 ký tự
+
+  /admin/hotels:
+    get:
+      tags:
+        - admin
+      summary: Danh sách toàn bộ khách sạn trong hệ thống
+      description: Dành cho ADMIN tra cứu danh sách tất cả các khách sạn, có thể lọc theo trạng thái duyệt.
+      operationId: getAdminHotels
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Lọc theo trạng thái khách sạn
+          schema:
+            type: string
+            enum: [PENDING, APPROVED, REJECTED, SUSPENDED]
+          example: PENDING
+      responses:
+        '200':
+          description: Danh sách khách sạn toàn hệ thống
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelFullListResponse'
+              example:
+                items:
+                  - id: 3
+                    name: Green Mountain Resort
+                    city: Lâm Đồng
+                    address: 45 Trần Phú, Đà Lạt
+                    description: Khu nghỉ dưỡng sinh thái.
+                    ownerId: 2
+                    status: PENDING
+                    rejectReason: null
+                    createdAt: "2026-11-03T07:00:00Z"
+                    updatedAt: "2026-11-03T07:00:00Z"
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không có quyền ADMIN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không đủ quyền truy cập
+                code: FORBIDDEN
+                details: {}
+        '422':
+          description: Trạng thái lọc không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Trạng thái khách sạn không hợp lệ
+                code: VALIDATION_ERROR
+                details: {}
+
+  /admin/hotels/{id}/status:
+    patch:
+      tags:
+        - admin
+      summary: Phê duyệt, từ chối hoặc tạm dừng khách sạn
+      description: >
+        ADMIN cập nhật trạng thái duyệt khách sạn.
+        Các bước chuyển trạng thái hợp lệ:
+        - `PENDING` -> `APPROVED` hoặc `REJECTED` (nếu `REJECTED` thì bắt buộc phải có `rejectReason`).
+        - `APPROVED` -> `SUSPENDED` (tùy chọn `rejectReason`).
+        - `SUSPENDED` -> `APPROVED` (tự động xóa `rejectReason`).
+        Bất kỳ chuyển đổi nào khác đều trả về lỗi 409 INVALID_STATUS_TRANSITION.
+      operationId: updateHotelStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của khách sạn cần duyệt
+          schema:
+            type: integer
+          example: 3
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateHotelStatusRequest'
+            example:
+              status: APPROVED
+              rejectReason: null
+      responses:
+        '200':
+          description: Cập nhật trạng thái khách sạn thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HotelFull'
+              example:
+                id: 3
+                name: Green Mountain Resort
+                city: Lâm Đồng
+                address: 45 Trần Phú, Đà Lạt
+                description: Khu nghỉ dưỡng sinh thái.
+                ownerId: 2
+                status: APPROVED
+                rejectReason: null
+                createdAt: "2026-11-03T07:00:00Z"
+                updatedAt: "2026-11-03T07:20:00Z"
+        '400':
+          description: Body request không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu yêu cầu không hợp lệ
+                code: VALIDATION_ERROR
+                details: {}
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không có quyền ADMIN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không đủ quyền truy cập
+                code: FORBIDDEN
+                details: {}
+        '404':
+          description: Không tìm thấy khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy khách sạn
+                code: NOT_FOUND
+                details: {}
+        '409':
+          description: Bước chuyển trạng thái không hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không thể chuyển trạng thái từ REJECTED sang APPROVED
+                code: INVALID_STATUS_TRANSITION
+                details: {}
+        '422':
+          description: Thiếu lý do từ chối khi REJECTED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bắt buộc cung cấp lý do khi từ chối khách sạn
+                code: VALIDATION_ERROR
+                details: {}
+
+  /admin/bookings:
+    get:
+      tags:
+        - admin
+      summary: Danh sách đặt phòng toàn hệ thống
+      description: Dành cho ADMIN tra cứu toàn bộ đơn đặt phòng, có thể lọc theo trạng thái đơn và theo ID khách sạn.
+      operationId: getAdminBookings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Lọc theo trạng thái đơn đặt phòng
+          schema:
+            type: string
+            enum: [HOLD, OTP_SENT, CONFIRMED, CANCELLED, EXPIRED, FAILED]
+          example: CONFIRMED
+        - name: hotelId
+          in: query
+          required: false
+          description: Lọc theo mã khách sạn
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Danh sách đơn đặt phòng toàn hệ thống
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingListResponse'
+              example:
+                items:
+                  - id: 101
+                    userId: 4
+                    hotelId: 1
+                    hotelName: Sunrise Hotel Đà Nẵng
+                    roomTypeId: 1
+                    roomTypeName: Deluxe Sea View
+                    checkIn: "2026-11-10"
+                    checkOut: "2026-11-12"
+                    nights: 2
+                    guests: 2
+                    pricePerNight: 850000
+                    totalAmount: 1700000
+                    guestName: Nguyễn Văn Khách 1
+                    guestPhone: "0901234567"
+                    status: CONFIRMED
+                    holdExpiresAt: null
+                    createdAt: "2026-11-03T07:10:00Z"
+                    updatedAt: "2026-11-03T07:12:00Z"
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không có quyền ADMIN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không đủ quyền truy cập
+                code: FORBIDDEN
+                details: {}
+
+  # ============================================================================
+  # TAG: bookings
+  # ============================================================================
+  /bookings:
+    post:
+      tags:
+        - bookings
+      summary: Tạo đơn đặt phòng và giữ chỗ tạm thời (HOLD)
+      description: >
+        Dành cho Khách hàng (GUEST). Hệ thống sẽ kiểm tra phòng trống thực tế qua câu lệnh `SELECT ... FOR UPDATE`,
+        tăng số lượng giữ phòng cho từng đêm và tạo đơn đặt phòng ở trạng thái `HOLD` trong vòng 10 phút (600 giây).
+      operationId: createBooking
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+            example:
+              roomTypeId: 1
+              checkIn: "2026-11-10"
+              checkOut: "2026-11-12"
+              guests: 2
+              guestName: Nguyễn Văn Khách 1
+              guestPhone: "0901234567"
+      responses:
+        '201':
+          description: Giữ chỗ thành công (status HOLD, hạn giữ chỗ 10 phút)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 105
+                userId: 4
+                hotelId: 1
+                hotelName: Sunrise Hotel Đà Nẵng
+                roomTypeId: 1
+                roomTypeName: Deluxe Sea View
+                checkIn: "2026-11-10"
+                checkOut: "2026-11-12"
+                nights: 2
+                guests: 2
+                pricePerNight: 850000
+                totalAmount: 1700000
+                guestName: Nguyễn Văn Khách 1
+                guestPhone: "0901234567"
+                status: HOLD
+                holdExpiresAt: "2026-11-03T07:40:00Z"
+                createdAt: "2026-11-03T07:30:00Z"
+                updatedAt: "2026-11-03T07:30:00Z"
+        '400':
+          description: Dữ liệu gửi lên sai định dạng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu không hợp lệ
+                code: VALIDATION_ERROR
+                details: {}
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Chỉ tài khoản có vai trò GUEST mới được đặt phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chỉ khách hàng mới có thể đặt phòng
+                code: FORBIDDEN
+                details: {}
+        '404':
+          description: Không tìm thấy loại phòng hoặc khách sạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Loại phòng không tồn tại
+                code: NOT_FOUND
+                details: {}
+        '409':
+          description: Không đủ phòng trống cho các đêm đã chọn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Loại phòng đã hết chỗ trong khoảng thời gian đã chọn
+                code: ROOM_UNAVAILABLE
+                details: {}
+        '422':
+          description: Ngày đặt không hợp lệ hoặc số khách vượt quá sức chứa tối đa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Số lượng khách vượt quá sức chứa loại phòng
+                code: GUESTS_EXCEED_CAPACITY
+                details: {}
+        '503':
+          description: Không kết nối được tới dịch vụ liên quan (hotel-service)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dịch vụ phía dưới không phản hồi
+                code: SERVICE_UNAVAILABLE
+                details: {}
+
+    get:
+      tags:
+        - bookings
+      summary: Danh sách đặt phòng của khách hàng
+      description: GUEST xem danh sách các đơn đặt phòng của chính mình, sắp xếp theo thời gian mới nhất lên đầu.
+      operationId: getMyBookings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Lọc theo trạng thái đơn
+          schema:
+            type: string
+            enum: [HOLD, OTP_SENT, CONFIRMED, CANCELLED, EXPIRED, FAILED]
+          example: CONFIRMED
+      responses:
+        '200':
+          description: Danh sách đơn đặt phòng của tôi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingListResponse'
+              example:
+                items:
+                  - id: 105
+                    userId: 4
+                    hotelId: 1
+                    hotelName: Sunrise Hotel Đà Nẵng
+                    roomTypeId: 1
+                    roomTypeName: Deluxe Sea View
+                    checkIn: "2026-11-10"
+                    checkOut: "2026-11-12"
+                    nights: 2
+                    guests: 2
+                    pricePerNight: 850000
+                    totalAmount: 1700000
+                    guestName: Nguyễn Văn Khách 1
+                    guestPhone: "0901234567"
+                    status: HOLD
+                    holdExpiresAt: "2026-11-03T07:40:00Z"
+                    createdAt: "2026-11-03T07:30:00Z"
+                    updatedAt: "2026-11-03T07:30:00Z"
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Không phải vai trò GUEST
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Quyền truy cập bị từ chối
+                code: FORBIDDEN
+                details: {}
+
+  /bookings/{id}:
+    get:
+      tags:
+        - bookings
+      summary: Chi tiết đơn đặt phòng của khách hàng
+      description: GUEST xem thông tin chi tiết một đơn đặt phòng của chính mình.
+      operationId: getBookingById
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của đơn đặt phòng
+          schema:
+            type: integer
+          example: 105
+      responses:
+        '200':
+          description: Thông tin chi tiết đơn đặt phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 105
+                userId: 4
+                hotelId: 1
+                hotelName: Sunrise Hotel Đà Nẵng
+                roomTypeId: 1
+                roomTypeName: Deluxe Sea View
+                checkIn: "2026-11-10"
+                checkOut: "2026-11-12"
+                nights: 2
+                guests: 2
+                pricePerNight: 850000
+                totalAmount: 1700000
+                guestName: Nguyễn Văn Khách 1
+                guestPhone: "0901234567"
+                status: HOLD
+                holdExpiresAt: "2026-11-03T07:40:00Z"
+                createdAt: "2026-11-03T07:30:00Z"
+                updatedAt: "2026-11-03T07:30:00Z"
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '404':
+          description: Đơn đặt phòng không tồn tại hoặc không thuộc quyền sở hữu của bạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy booking
+                code: NOT_FOUND
+                details: {}
+
+  /bookings/{id}/confirm:
+    post:
+      tags:
+        - bookings
+      summary: Yêu cầu gửi mã xác thực OTP qua email
+      description: >
+        GUEST yêu cầu gửi mã OTP để xác nhận đơn phòng đang ở trạng thái HOLD hoặc OTP_SENT.
+        Hệ thống kiểm tra số dư ví và gửi email chứa mã OTP 6 chữ số có hiệu lực trong 5 phút (300 giây).
+        Thời gian gửi lại tối thiểu cách nhau 30 giây.
+      operationId: confirmBookingAndSendOtp
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của đơn đặt phòng
+          schema:
+            type: integer
+          example: 105
+      responses:
+        '200':
+          description: Gửi mã OTP thành công, đơn phòng chuyển sang OTP_SENT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmBookingResponse'
+              example:
+                booking:
+                  id: 105
+                  userId: 4
+                  hotelId: 1
+                  hotelName: Sunrise Hotel Đà Nẵng
+                  roomTypeId: 1
+                  roomTypeName: Deluxe Sea View
+                  checkIn: "2026-11-10"
+                  checkOut: "2026-11-12"
+                  nights: 2
+                  guests: 2
+                  pricePerNight: 850000
+                  totalAmount: 1700000
+                  guestName: Nguyễn Văn Khách 1
+                  guestPhone: "0901234567"
+                  status: OTP_SENT
+                  holdExpiresAt: "2026-11-03T07:40:00Z"
+                  createdAt: "2026-11-03T07:30:00Z"
+                  updatedAt: "2026-11-03T07:32:00Z"
+                otp:
+                  expiresInSeconds: 300
+                  sentTo: g***1@example.com
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '404':
+          description: Không tìm thấy đơn phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy booking
+                code: NOT_FOUND
+                details: {}
+        '409':
+          description: Trạng thái đơn phòng không hợp lệ (không phải HOLD hoặc OTP_SENT)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Trạng thái booking không hợp lệ để gửi OTP
+                code: INVALID_STATE
+                details: {}
+        '410':
+          description: Thời hạn giữ chỗ 10 phút đã trôi qua
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Giữ chỗ đã hết hạn
+                code: HOLD_EXPIRED
+                details: {}
+        '422':
+          description: Số dư ví không đủ để thanh toán tổng tiền phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Số dư ví không đủ để thanh toán
+                code: INSUFFICIENT_BALANCE
+                details: {}
+        '429':
+          description: Yêu cầu gửi lại OTP quá nhanh (phải đợi sau 30 giây)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Yêu cầu gửi lại OTP quá nhanh. Vui lòng đợi 30 giây.
+                code: OTP_RESEND_TOO_SOON
+                details: {}
+        '502':
+          description: Gửi email OTP thất bại qua máy chủ SMTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Gửi email OTP thất bại
+                code: EMAIL_SEND_FAILED
+                details: {}
+
+  /bookings/{id}/verify-otp:
+    post:
+      tags:
+        - bookings
+      summary: Xác thực OTP và thanh toán trừ ví
+      description: >
+        GUEST nhập mã OTP 6 chữ số để xác thực đơn đặt phòng.
+        Hệ thống kiểm tra mã trên Redis qua script Lua nguyên tử.
+        Nếu đúng, thực hiện thanh toán trừ tiền ví tự động idempotent và chuyển đơn phòng sang CONFIRMED.
+      operationId: verifyOtpAndPay
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của đơn đặt phòng
+          schema:
+            type: integer
+          example: 105
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyOtpRequest'
+            example:
+              otp: "123456"
+      responses:
+        '200':
+          description: Xác thực và thanh toán thành công, đơn chuyển sang CONFIRMED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyOtpResponse'
+              example:
+                booking:
+                  id: 105
+                  userId: 4
+                  hotelId: 1
+                  hotelName: Sunrise Hotel Đà Nẵng
+                  roomTypeId: 1
+                  roomTypeName: Deluxe Sea View
+                  checkIn: "2026-11-10"
+                  checkOut: "2026-11-12"
+                  nights: 2
+                  guests: 2
+                  pricePerNight: 850000
+                  totalAmount: 1700000
+                  guestName: Nguyễn Văn Khách 1
+                  guestPhone: "0901234567"
+                  status: CONFIRMED
+                  holdExpiresAt: null
+                  createdAt: "2026-11-03T07:30:00Z"
+                  updatedAt: "2026-11-03T07:35:00Z"
+                payment:
+                  transactionId: 501
+                  amount: 1700000
+                  balanceAfter: 3300000
+        '400':
+          description: Mã OTP không chính xác hoặc sai định dạng 6 chữ số
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Mã OTP không chính xác
+                code: OTP_INVALID
+                details:
+                  remainingAttempts: 4
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '404':
+          description: Không tìm thấy đơn phòng
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy booking
+                code: NOT_FOUND
+                details: {}
+        '409':
+          description: Đơn phòng không ở trạng thái OTP_SENT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Booking không ở trạng thái chờ OTP
+                code: INVALID_STATE
+                details: {}
+        '410':
+          description: Mã OTP hoặc thời hạn giữ chỗ đã hết hạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Mã OTP đã hết hạn
+                code: OTP_EXPIRED
+                details: {}
+        '422':
+          description: Số dư ví không đủ tại thời điểm trừ tiền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Số dư ví không đủ để thanh toán
+                code: INSUFFICIENT_BALANCE
+                details: {}
+        '429':
+          description: Sai mã OTP quá 5 lần, mã đã bị khoá
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Bạn đã nhập sai OTP quá 5 lần. Mã đã bị khoá.
+                code: OTP_LOCKED
+                details: {}
+
+  /bookings/{id}/cancel:
+    post:
+      tags:
+        - bookings
+      summary: Huỷ đơn phòng đã xác nhận và nhận hoàn tiền
+      description: >
+        GUEST huỷ đơn đặt phòng có trạng thái CONFIRMED.
+        Mốc kiểm tra: 14:00 (giờ Việt Nam) của ngày check-in.
+        - Đã quá mốc: Không được huỷ (422 CANCEL_NOT_ALLOWED).
+        - Còn >= 48 giờ trước mốc: Hoàn 100% tổng tiền.
+        - Còn < 48 giờ trước mốc: Hoàn 50% tổng tiền (làm tròn số nguyên).
+        Tiền được hoàn tự động vào ví của khách, phòng được giải phóng và email huỷ phòng gửi bất đồng bộ.
+      operationId: cancelBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID của đơn đặt phòng cần huỷ
+          schema:
+            type: integer
+          example: 105
+      responses:
+        '200':
+          description: Huỷ đơn phòng và hoàn tiền thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelBookingResponse'
+              example:
+                booking:
+                  id: 105
+                  userId: 4
+                  hotelId: 1
+                  hotelName: Sunrise Hotel Đà Nẵng
+                  roomTypeId: 1
+                  roomTypeName: Deluxe Sea View
+                  checkIn: "2026-11-10"
+                  checkOut: "2026-11-12"
+                  nights: 2
+                  guests: 2
+                  pricePerNight: 850000
+                  totalAmount: 1700000
+                  guestName: Nguyễn Văn Khách 1
+                  guestPhone: "0901234567"
+                  status: CANCELLED
+                  holdExpiresAt: null
+                  createdAt: "2026-11-03T07:30:00Z"
+                  updatedAt: "2026-11-03T07:40:00Z"
+                refund:
+                  amount: 1700000
+                  percent: 100
+                  balanceAfter: 5000000
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '404':
+          description: Đơn phòng không tồn tại hoặc không thuộc quyền sở hữu của bạn
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Không tìm thấy booking
+                code: NOT_FOUND
+                details: {}
+        '409':
+          description: Chỉ được huỷ đơn phòng đang ở trạng thái CONFIRMED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chỉ huỷ được booking đã xác nhận
+                code: INVALID_STATE
+                details: {}
+        '422':
+          description: Đã quá mốc 14:00 ngày nhận phòng, không được phép huỷ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Đã quá thời điểm được huỷ (14:00 ngày nhận phòng)
+                code: CANCEL_NOT_ALLOWED
+                details: {}
+
+  # ============================================================================
+  # TAG: wallet
+  # ============================================================================
+  /wallet:
+    get:
+      tags:
+        - wallet
+      summary: Xem số dư ví điện tử hiện tại
+      description: Lấy số dư tài khoản ví của người dùng đang đăng nhập. Nếu người dùng chưa có ví, hệ thống sẽ tự động khởi tạo với số dư 0 VND.
+      operationId: getWallet
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Số dư ví hiện tại
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletResponse'
+              example:
+                userId: 4
+                balance: 5000000
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+
+  /wallet/transactions:
+    get:
+      tags:
+        - wallet
+      summary: Lịch sử giao dịch ví điện tử
+      description: Lấy danh sách lịch sử nạp tiền (TOPUP), thanh toán (PAYMENT) và hoàn tiền (REFUND), sắp xếp theo thời gian mới nhất lên đầu.
+      operationId: getWalletTransactions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Số lượng giao dịch tối đa cần lấy (mặc định 20, tối đa 100)
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+          example: 20
+        - name: offset
+          in: query
+          required: false
+          description: Vị trí bắt đầu lấy bản ghi (mặc định 0)
+          schema:
+            type: integer
+            default: 0
+          example: 0
+      responses:
+        '200':
+          description: Danh sách giao dịch ví
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionListResponse'
+              example:
+                items:
+                  - id: 501
+                    type: PAYMENT
+                    amount: 1700000
+                    balanceAfter: 3300000
+                    bookingId: 105
+                    createdAt: "2026-11-03T07:35:00Z"
+                  - id: 502
+                    type: TOPUP
+                    amount: 2000000
+                    balanceAfter: 5300000
+                    bookingId: null
+                    createdAt: "2026-11-03T07:00:00Z"
+                total: 2
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+
+  /wallet/topup:
+    post:
+      tags:
+        - wallet
+      summary: Nạp tiền vào ví điện tử
+      description: Dành cho GUEST nạp tiền vào ví. Số tiền nạp phải là số nguyên từ 10.000 đến 100.000.000 VND.
+      operationId: topupWallet
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopupRequest'
+            example:
+              amount: 2000000
+      responses:
+        '200':
+          description: Nạp tiền thành công, trả về số dư mới và giao dịch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TopupResponse'
+              example:
+                balance: 7000000
+                transaction:
+                  id: 503
+                  type: TOPUP
+                  amount: 2000000
+                  balanceAfter: 7000000
+                  bookingId: null
+                  createdAt: "2026-11-03T07:45:00Z"
+        '400':
+          description: Số tiền nạp sai kiểu dữ liệu hoặc thiếu trường
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Dữ liệu nạp tiền không hợp lệ
+                code: VALIDATION_ERROR
+                details: {}
+        '401':
+          description: Chưa đăng nhập
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Chưa xác thực người dùng
+                code: UNAUTHORIZED
+                details: {}
+        '403':
+          description: Chỉ khách hàng có vai trò GUEST mới được nạp tiền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Quyền truy cập bị từ chối
+                code: FORBIDDEN
+                details: {}
+        '422':
+          description: Số tiền nạp ngoài phạm vi cho phép (10.000 - 100.000.000 VND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Số tiền nạp phải từ 10.000 đến 100.000.000 VND
+                code: VALIDATION_ERROR
+                details: {}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Nhập JSON Web Token (JWT) được cấp từ endpoint /auth/login
+
+  schemas:
+    # --------------------------------------------------------------------------
+    # CHUNG & LỖI
+    # --------------------------------------------------------------------------
+    Error:
+      type: object
+      required:
+        - error
+        - code
+        - details
+      properties:
+        error:
+          type: string
+          description: Thông điệp lỗi bằng tiếng Việt hiển thị cho người dùng
+          example: Dữ liệu yêu cầu không hợp lệ
+        code:
+          type: string
+          description: Mã định danh lỗi máy đọc được theo chuẩn hợp đồng
+          example: VALIDATION_ERROR
+        details:
+          type: object
+          description: Chi tiết các trường bị lỗi hoặc thông tin bổ sung (ví dụ remainingAttempts)
+          additionalProperties: true
+
+    # --------------------------------------------------------------------------
+    # AUTH SCHEMAS
+    # --------------------------------------------------------------------------
+    LoginRequest:
+      type: object
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+          description: Tên đăng nhập
+          example: guest1
+        password:
+          type: string
+          format: password
+          description: Mật khẩu
+          example: "123456"
+
+    LoginResponse:
+      type: object
+      required:
+        - token
+        - expiresIn
+        - user
+      properties:
+        token:
+          type: string
+          description: JSON Web Token (JWT) có chữ ký HMAC-SHA256
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        expiresIn:
+          type: integer
+          description: Thời gian sống của token tính bằng giây (7200 giây = 2 giờ)
+          example: 7200
+        user:
+          type: object
+          required:
+            - id
+            - username
+            - fullName
+            - role
+          properties:
+            id:
+              type: integer
+              example: 4
+            username:
+              type: string
+              example: guest1
+            fullName:
+              type: string
+              example: Nguyễn Văn Khách 1
+            role:
+              type: string
+              enum: [GUEST, PARTNER, ADMIN]
+              example: GUEST
+
+    UserProfile:
+      type: object
+      required:
+        - id
+        - username
+        - fullName
+        - phone
+        - email
+        - role
+      properties:
+        id:
+          type: integer
+          example: 4
+        username:
+          type: string
+          example: guest1
+        fullName:
+          type: string
+          example: Nguyễn Văn Khách 1
+        phone:
+          type: string
+          example: "0901234567"
+        email:
+          type: string
+          format: email
+          example: guest1@example.com
+        role:
+          type: string
+          enum: [GUEST, PARTNER, ADMIN]
+          example: GUEST
+
+    CreatePartnerRequest:
+      type: object
+      required:
+        - username
+        - password
+        - fullName
+        - phone
+        - email
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+          pattern: '^[a-zA-Z0-9_]{3,50}$'
+          description: Tên đăng nhập từ 3 đến 50 ký tự (chữ cái, chữ số, gạch dưới)
+          example: partner_danang
+        password:
+          type: string
+          minLength: 6
+          format: password
+          description: Mật khẩu tối thiểu từ 6 ký tự
+          example: secretPassword123
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Họ tên người đại diện hoặc tên doanh nghiệp
+          example: Công ty Cổ phần Khách sạn Miền Trung
+        phone:
+          type: string
+          pattern: '^[0-9]{9,11}$'
+          description: Số điện thoại từ 9 đến 11 chữ số
+          example: "0912345678"
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          description: Địa chỉ email liên hệ
+          example: partner_danang@example.com
+
+    # --------------------------------------------------------------------------
+    # HOTEL & ROOM TYPE SCHEMAS
+    # --------------------------------------------------------------------------
+    Hotel:
+      type: object
+      required:
+        - id
+        - name
+        - city
+        - address
+        - description
+      properties:
+        id:
+          type: integer
+          description: Mã định danh khách sạn
+          example: 1
+        name:
+          type: string
+          description: Tên khách sạn
+          example: Sunrise Hotel Đà Nẵng
+        city:
+          type: string
+          description: Thành phố / tỉnh thành
+          example: Đà Nẵng
+        address:
+          type: string
+          description: Địa chỉ chi tiết
+          example: 12 Võ Nguyên Giáp, Sơn Trà
+        description:
+          type: string
+          nullable: true
+          description: Mô tả thông tin khách sạn
+          example: Khách sạn ven biển Đà Nẵng với view tuyệt đẹp.
+
+    HotelSearchItem:
+      allOf:
+        - $ref: '#/components/schemas/Hotel'
+        - type: object
+          required:
+            - fromPrice
+          properties:
+            fromPrice:
+              type: integer
+              nullable: true
+              description: Giá phòng thấp nhất (VND/đêm) của các loại phòng thỏa mãn tìm kiếm
+              example: 850000
+
+    HotelSearchResponse:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HotelSearchItem'
+
+    HotelFull:
+      type: object
+      required:
+        - id
+        - name
+        - city
+        - address
+        - description
+        - ownerId
+        - status
+        - rejectReason
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Sunrise Hotel Đà Nẵng
+        city:
+          type: string
+          example: Đà Nẵng
+        address:
+          type: string
+          example: 12 Võ Nguyên Giáp, Sơn Trà
+        description:
+          type: string
+          nullable: true
+          example: Khách sạn ven biển Đà Nẵng.
+        ownerId:
+          type: integer
+          description: ID của tài khoản đối tác sở hữu
+          example: 2
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED, SUSPENDED]
+          description: Trạng thái phê duyệt của khách sạn
+          example: APPROVED
+        rejectReason:
+          type: string
+          nullable: true
+          description: Lý do từ chối hoặc tạm dừng (bắt buộc khi REJECTED)
+          example: null
+        createdAt:
+          type: string
+          format: date-time
+          example: "2026-10-10T00:00:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2026-10-10T00:00:00Z"
+
+    HotelFullListResponse:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HotelFull'
+
+    CreateHotelRequest:
+      type: object
+      required:
+        - name
+        - city
+        - address
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Tên khách sạn
+          example: Green Mountain Resort
+        city:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Thành phố
+          example: Lâm Đồng
+        address:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Địa chỉ chi tiết
+          example: 45 Trần Phú, Đà Lạt
+        description:
+          type: string
+          maxLength: 2000
+          nullable: true
+          description: Giới thiệu thông tin khách sạn
+          example: Khu nghỉ dưỡng sinh thái giữa rừng thông Đà Lạt.
+
+    UpdateHotelRequest:
+      $ref: '#/components/schemas/CreateHotelRequest'
+
+    UpdateHotelStatusRequest:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [APPROVED, REJECTED, SUSPENDED]
+          description: Trạng thái mới muốn chuyển
+          example: APPROVED
+        rejectReason:
+          type: string
+          nullable: true
+          description: Lý do từ chối (bắt buộc khi status là REJECTED)
+          example: null
+
+    RoomType:
+      type: object
+      required:
+        - id
+        - hotelId
+        - name
+        - capacity
+        - pricePerNight
+        - totalRooms
+        - description
+        - available
+      properties:
+        id:
+          type: integer
+          example: 1
+        hotelId:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: Deluxe Sea View
+        capacity:
+          type: integer
+          description: Sức chứa tối đa (số người)
+          example: 2
+        pricePerNight:
+          type: integer
+          description: Giá một đêm tính theo số nguyên VND
+          example: 850000
+        totalRooms:
+          type: integer
+          description: Tổng số phòng hiện có của loại phòng này
+          example: 5
+        description:
+          type: string
+          nullable: true
+          example: Phòng view biển tầng cao.
+        available:
+          type: integer
+          nullable: true
+          description: Số phòng trống thực tế (chỉ có giá trị khi tìm kiếm kèm checkIn và checkOut)
+          example: 4
+
+    RoomTypeListResponse:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomType'
+
+    CreateRoomTypeRequest:
+      type: object
+      required:
+        - name
+        - capacity
+        - pricePerNight
+        - totalRooms
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Tên loại phòng
+          example: Executive Ocean View
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: Sức chứa tối đa (từ 1 đến 10 người)
+          example: 2
+        pricePerNight:
+          type: integer
+          minimum: 1
+          description: Giá tiền mỗi đêm (VND, số nguyên dương)
+          example: 1200000
+        totalRooms:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          description: Tổng số phòng
+          example: 4
+        description:
+          type: string
+          maxLength: 2000
+          nullable: true
+          description: Mô tả tiện nghi loại phòng
+          example: Phòng cao cấp tầng thượng nhìn toàn cảnh biển.
+
+    UpdateRoomTypeRequest:
+      $ref: '#/components/schemas/CreateRoomTypeRequest'
+
+    # --------------------------------------------------------------------------
+    # BOOKING SCHEMAS
+    # --------------------------------------------------------------------------
+    Booking:
+      type: object
+      required:
+        - id
+        - userId
+        - hotelId
+        - hotelName
+        - roomTypeId
+        - roomTypeName
+        - checkIn
+        - checkOut
+        - nights
+        - guests
+        - pricePerNight
+        - totalAmount
+        - guestName
+        - guestPhone
+        - status
+        - holdExpiresAt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          description: Mã định danh đơn đặt phòng
+          example: 105
+        userId:
+          type: integer
+          description: ID của khách hàng đặt phòng
+          example: 4
+        hotelId:
+          type: integer
+          description: ID của khách sạn
+          example: 1
+        hotelName:
+          type: string
+          description: Tên khách sạn tại thời điểm đặt phòng
+          example: Sunrise Hotel Đà Nẵng
+        roomTypeId:
+          type: integer
+          description: ID loại phòng đã chọn
+          example: 1
+        roomTypeName:
+          type: string
+          description: Tên loại phòng tại thời điểm đặt
+          example: Deluxe Sea View
+        checkIn:
+          type: string
+          format: date
+          description: Ngày nhận phòng
+          example: "2026-11-10"
+        checkOut:
+          type: string
+          format: date
+          description: Ngày trả phòng
+          example: "2026-11-12"
+        nights:
+          type: integer
+          description: Số đêm lưu trú
+          example: 2
+        guests:
+          type: integer
+          description: Số lượng khách lưu trú
+          example: 2
+        pricePerNight:
+          type: integer
+          description: Giá phòng mỗi đêm (VND)
+          example: 850000
+        totalAmount:
+          type: integer
+          description: Tổng tiền phòng phải trả (pricePerNight * nights)
+          example: 1700000
+        guestName:
+          type: string
+          nullable: true
+          description: Họ tên người đại diện nhận phòng
+          example: Nguyễn Văn Khách 1
+        guestPhone:
+          type: string
+          nullable: true
+          description: Số điện thoại người nhận phòng
+          example: "0901234567"
+        status:
+          type: string
+          enum: [HOLD, OTP_SENT, CONFIRMED, CANCELLED, EXPIRED, FAILED]
+          description: Trạng thái hiện tại của đơn đặt phòng
+          example: HOLD
+        holdExpiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Thời điểm hết hạn giữ chỗ (khi status là HOLD hoặc OTP_SENT)
+          example: "2026-11-03T07:40:00Z"
+        createdAt:
+          type: string
+          format: date-time
+          example: "2026-11-03T07:30:00Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2026-11-03T07:30:00Z"
+
+    BookingListResponse:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
+
+    CreateBookingRequest:
+      type: object
+      required:
+        - roomTypeId
+        - checkIn
+        - checkOut
+        - guests
+        - guestName
+        - guestPhone
+      properties:
+        roomTypeId:
+          type: integer
+          description: ID loại phòng muốn đặt
+          example: 1
+        checkIn:
+          type: string
+          format: date
+          description: Ngày nhận phòng YYYY-MM-DD (phải từ ngày hiện tại trở đi)
+          example: "2026-11-10"
+        checkOut:
+          type: string
+          format: date
+          description: Ngày trả phòng YYYY-MM-DD (phải sau checkIn, tối đa 30 đêm)
+          example: "2026-11-12"
+        guests:
+          type: integer
+          minimum: 1
+          description: Số lượng khách (không vượt quá sức chứa tối đa của phòng)
+          example: 2
+        guestName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Họ tên khách nhận phòng
+          example: Nguyễn Văn Khách 1
+        guestPhone:
+          type: string
+          pattern: '^[0-9]{9,11}$'
+          description: Số điện thoại khách nhận phòng
+          example: "0901234567"
+
+    ConfirmBookingResponse:
+      type: object
+      required:
+        - booking
+        - otp
+      properties:
+        booking:
+          $ref: '#/components/schemas/Booking'
+        otp:
+          type: object
+          required:
+            - expiresInSeconds
+            - sentTo
+          properties:
+            expiresInSeconds:
+              type: integer
+              description: Thời gian hiệu lực của mã OTP tính bằng giây (300 giây = 5 phút)
+              example: 300
+            sentTo:
+              type: string
+              description: Địa chỉ email nhận mã đã được che bớt ký tự
+              example: g***1@example.com
+
+    VerifyOtpRequest:
+      type: object
+      required:
+        - otp
+      properties:
+        otp:
+          type: string
+          pattern: '^[0-9]{6}$'
+          description: Mã OTP gồm đúng 6 chữ số
+          example: "123456"
+
+    VerifyOtpResponse:
+      type: object
+      required:
+        - booking
+        - payment
+      properties:
+        booking:
+          $ref: '#/components/schemas/Booking'
+        payment:
+          type: object
+          required:
+            - transactionId
+            - amount
+            - balanceAfter
+          properties:
+            transactionId:
+              type: integer
+              description: ID giao dịch trừ tiền ví
+              example: 501
+            amount:
+              type: integer
+              description: Số tiền đã trừ
+              example: 1700000
+            balanceAfter:
+              type: integer
+              description: Số dư ví còn lại sau giao dịch
+              example: 3300000
+
+    CancelBookingResponse:
+      type: object
+      required:
+        - booking
+        - refund
+      properties:
+        booking:
+          $ref: '#/components/schemas/Booking'
+        refund:
+          type: object
+          required:
+            - amount
+            - percent
+            - balanceAfter
+          properties:
+            amount:
+              type: integer
+              description: Số tiền được hoàn vào ví
+              example: 1700000
+            percent:
+              type: integer
+              description: Tỷ lệ hoàn tiền (100% hoặc 50%)
+              example: 100
+            balanceAfter:
+              type: integer
+              description: Số dư ví sau khi cộng tiền hoàn
+              example: 5000000
+
+    # --------------------------------------------------------------------------
+    # WALLET SCHEMAS
+    # --------------------------------------------------------------------------
+    WalletResponse:
+      type: object
+      required:
+        - userId
+        - balance
+      properties:
+        userId:
+          type: integer
+          example: 4
+        balance:
+          type: integer
+          description: Số dư ví hiện có tính bằng số nguyên VND
+          example: 5000000
+
+    WalletTransaction:
+      type: object
+      required:
+        - id
+        - type
+        - amount
+        - balanceAfter
+        - bookingId
+        - createdAt
+      properties:
+        id:
+          type: integer
+          example: 501
+        type:
+          type: string
+          enum: [PAYMENT, REFUND, TOPUP]
+          description: Loại giao dịch ví
+          example: PAYMENT
+        amount:
+          type: integer
+          description: Số tiền giao dịch (VND)
+          example: 1700000
+        balanceAfter:
+          type: integer
+          description: Số dư sau khi hoàn tất giao dịch
+          example: 3300000
+        bookingId:
+          type: integer
+          nullable: true
+          description: Mã đơn đặt phòng gắn với giao dịch (null nếu nạp tiền)
+          example: 105
+        createdAt:
+          type: string
+          format: date-time
+          example: "2026-11-03T07:35:00Z"
+
+    TransactionListResponse:
+      type: object
+      required:
+        - items
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WalletTransaction'
+        total:
+          type: integer
+          description: Tổng số giao dịch
+          example: 2
+
+    TopupRequest:
+      type: object
+      required:
+        - amount
+      properties:
+        amount:
+          type: integer
+          minimum: 10000
+          maximum: 100000000
+          description: Số tiền muốn nạp (từ 10.000 đến 100.000.000 VND)
+          example: 2000000
+
+    TopupResponse:
+      type: object
+      required:
+        - balance
+        - transaction
+      properties:
+        balance:
+          type: integer
+          description: Số dư mới sau khi nạp tiền
+          example: 7000000
+        transaction:
+          $ref: '#/components/schemas/WalletTransaction'
