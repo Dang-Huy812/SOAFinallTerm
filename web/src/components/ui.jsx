@@ -240,6 +240,9 @@ export function StatusBadge({ value }) {
 export function Modal({ isOpen, onClose, title, children }) {
   const dialogRef = useRef(null);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!isOpen) return;
     const prevFocused = document.activeElement;
@@ -247,20 +250,17 @@ export function Modal({ isOpen, onClose, title, children }) {
 
     // Đưa focus vào nút hoặc phần tử tương tác đầu tiên trong modal
     if (dialogEl) {
-      const focusable = dialogEl.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusable.length > 0) {
-        focusable[0].focus();
-      } else {
-        dialogEl.focus();
-      }
+      const target =
+        dialogEl.querySelector('input:not([disabled]), textarea:not([disabled]), select:not([disabled])') ||
+        dialogEl.querySelector('button') ||
+        dialogEl;
+      target.focus();
     }
 
     function handleKeyDown(e) {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && dialogEl) {
@@ -289,7 +289,7 @@ export function Modal({ isOpen, onClose, title, children }) {
         prevFocused.focus();
       }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
