@@ -9,7 +9,6 @@ const PAGE_SIZE = 20;
 const TOPUP_MIN = 10000;
 const TOPUP_MAX = 100000000;
 
-// Trang ví: số dư cỡ lớn, chọn nhanh mức nạp (chỉ điền vào ô), lịch sử kiểu sổ cái.
 export default function WalletPage() {
   const [balance, setBalance] = useState(null);
   const [txs, setTxs] = useState([]);
@@ -77,12 +76,10 @@ export default function WalletPage() {
   const pageEnd = Math.min(offset + txs.length, txTotal);
 
   return (
-    <div className="animate-editorial-in space-y-6">
+    <div className="animate-fade-in space-y-6">
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
-          Tài chính cá nhân
-        </p>
-        <h1 className="mt-1 font-serif text-3xl font-semibold text-ink">Ví của tôi</h1>
+        <h1 className="text-2xl font-bold text-text sm:text-3xl">Ví của tôi</h1>
+        <p className="mt-1 text-sm text-muted">Quản lý số dư và theo dõi lịch sử giao dịch đặt phòng.</p>
       </div>
 
       {error && <ErrorState error={error} onRetry={load} />}
@@ -92,19 +89,19 @@ export default function WalletPage() {
         <Spinner label="Đang tải ví..." />
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Cột trái: Số dư cỡ lớn + Nạp tiền */}
+          {/* Cột trái: Số dư trên nền gradient xanh + Nạp tiền */}
           <div className="space-y-5 lg:col-span-4">
-            <Card className="border-ink/25 bg-ivory p-6">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
+            <div className="rounded-card bg-gradient-to-br from-[#0369A1] to-[#0D9488] p-6 text-white shadow-soft-lg">
+              <p className="text-xs font-semibold uppercase tracking-wider text-white/80">
                 Số dư khả dụng
               </p>
-              <p className="mt-2 font-serif text-3xl font-semibold text-jade sm:text-4xl">
+              <p className="mt-2 text-3xl font-bold sm:text-4xl">
                 {formatVND(balance)}
               </p>
-            </Card>
+            </div>
 
             <Card className="p-6">
-              <h2 className="mb-4 border-b border-ink/15 pb-3 font-serif text-xl font-semibold text-ink">
+              <h2 className="mb-4 border-b border-primary/10 pb-3 text-lg font-bold text-text">
                 Nạp tiền vào ví
               </h2>
               <form onSubmit={handleTopup} className="space-y-4" noValidate>
@@ -119,7 +116,7 @@ export default function WalletPage() {
                 />
 
                 <div>
-                  <span className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash">
+                  <span className="mb-2 block text-xs font-semibold text-muted">
                     Chọn nhanh mức nạp
                   </span>
                   <div className="grid grid-cols-2 gap-2">
@@ -128,10 +125,10 @@ export default function WalletPage() {
                         key={val}
                         type="button"
                         onClick={() => setAmount(String(val))}
-                        className={`rounded-[2px] border px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer ${
+                        className={`rounded-full px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                           amount === String(val)
-                            ? 'border-lacquer bg-lacquer-soft text-lacquer-dark'
-                            : 'border-ink/20 bg-paper/70 text-ink hover:border-ink/50'
+                            ? 'bg-sun text-text'
+                            : 'bg-primary-soft/70 text-text hover:bg-primary-soft'
                         }`}
                       >
                         {formatVND(val)}
@@ -147,24 +144,23 @@ export default function WalletPage() {
             </Card>
           </div>
 
-          {/* Cột phải: Sổ cái giao dịch */}
+          {/* Cột phải: Lịch sử giao dịch */}
           <Card className="p-6 lg:col-span-8">
-            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-ink/15 pb-3">
-              <h2 className="font-serif text-xl font-semibold text-ink">Sổ cái giao dịch</h2>
-              <span className="text-xs text-ash">
+            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-primary/10 pb-3">
+              <h2 className="text-lg font-bold text-text">Lịch sử giao dịch</h2>
+              <span className="text-xs font-medium text-muted">
                 Hiển thị {pageStart}–{pageEnd} / {txTotal}
               </span>
             </div>
 
             {!loading && txs.length === 0 ? (
-              <p className="py-12 text-center text-sm text-ash">Chưa có giao dịch nào.</p>
+              <p className="py-12 text-center text-sm text-muted">Chưa có giao dịch nào.</p>
             ) : (
               <>
-                {/* Bảng sổ cái trên desktop/tablet */}
                 <div className="hidden overflow-x-auto md:block">
                   <table className="w-full text-left text-sm">
                     <thead>
-                      <tr className="border-b border-ink/20 text-[11px] uppercase tracking-[0.14em] text-ash">
+                      <tr className="border-b border-primary/15 text-xs uppercase text-muted">
                         <th className="py-2.5 pr-4 font-semibold">Loại</th>
                         <th className="py-2.5 pr-4 font-semibold">Số tiền</th>
                         <th className="py-2.5 pr-4 font-semibold">Số dư sau</th>
@@ -172,29 +168,29 @@ export default function WalletPage() {
                         <th className="py-2.5 font-semibold">Thời gian</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-ink/10">
+                    <tbody className="divide-y divide-primary/10">
                       {txs.map((t) => {
                         const isCredit = t.type !== 'PAYMENT';
                         return (
-                          <tr key={t.id} className="hover:bg-paper/45">
-                            <td className="py-3 pr-4 font-medium text-ink">
+                          <tr key={t.id} className="hover:bg-background/70">
+                            <td className="py-3 pr-4 font-semibold text-text">
                               {TX_LABELS[t.type] || t.type}
                             </td>
                             <td
-                              className={`py-3 pr-4 font-mono font-semibold tabular-nums ${
-                                isCredit ? 'text-jade' : 'text-ink'
+                              className={`py-3 pr-4 font-mono font-bold tabular-nums ${
+                                isCredit ? 'text-success' : 'text-text'
                               }`}
                             >
                               {isCredit ? '+' : '−'}
                               {formatVND(t.amount)}
                             </td>
-                            <td className="py-3 pr-4 font-mono tabular-nums text-ink">
+                            <td className="py-3 pr-4 font-mono tabular-nums text-text">
                               {formatVND(t.balanceAfter)}
                             </td>
-                            <td className="py-3 pr-4 font-mono text-xs text-ash">
+                            <td className="py-3 pr-4 font-mono text-xs text-muted">
                               {t.bookingId != null ? `#${t.bookingId}` : '—'}
                             </td>
-                            <td className="py-3 text-xs text-ash">{formatDateTime(t.createdAt)}</td>
+                            <td className="py-3 text-xs text-muted">{formatDateTime(t.createdAt)}</td>
                           </tr>
                         );
                       })}
@@ -202,29 +198,28 @@ export default function WalletPage() {
                   </table>
                 </div>
 
-                {/* Danh sách trên mobile */}
-                <ul className="divide-y divide-ink/15 md:hidden">
+                <ul className="divide-y divide-primary/10 md:hidden">
                   {txs.map((t) => {
                     const isCredit = t.type !== 'PAYMENT';
                     return (
                       <li key={t.id} className="py-3.5">
                         <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-sm font-medium text-ink">
+                          <span className="text-sm font-semibold text-text">
                             {TX_LABELS[t.type] || t.type}
                             {t.bookingId != null && (
-                              <span className="ml-1.5 font-mono text-xs text-ash">#{t.bookingId}</span>
+                              <span className="ml-1.5 font-mono text-xs text-muted">#{t.bookingId}</span>
                             )}
                           </span>
                           <span
-                            className={`font-mono text-sm font-semibold tabular-nums ${
-                              isCredit ? 'text-jade' : 'text-ink'
+                            className={`font-mono text-sm font-bold tabular-nums ${
+                              isCredit ? 'text-success' : 'text-text'
                             }`}
                           >
                             {isCredit ? '+' : '−'}
                             {formatVND(t.amount)}
                           </span>
                         </div>
-                        <div className="mt-1 flex items-center justify-between text-xs text-ash">
+                        <div className="mt-1 flex items-center justify-between text-xs text-muted">
                           <span>{formatDateTime(t.createdAt)}</span>
                           <span>Số dư: {formatVND(t.balanceAfter)}</span>
                         </div>
@@ -235,7 +230,7 @@ export default function WalletPage() {
               </>
             )}
 
-            <div className="mt-6 flex items-center justify-between border-t border-ink/15 pt-4">
+            <div className="mt-6 flex items-center justify-between border-t border-primary/10 pt-4">
               <Button
                 variant="secondary"
                 disabled={offset === 0 || loading}

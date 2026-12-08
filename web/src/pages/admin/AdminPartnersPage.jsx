@@ -3,7 +3,6 @@ import { api } from '../../api.js';
 import { Alert, Button, Card, Input } from '../../components/ui.jsx';
 import { isValidPhone } from '../../utils/format.js';
 
-// Form tạo tài khoản partner cho ADMIN: hiển thị lỗi USERNAME_EXISTS, EMAIL_EXISTS theo trường.
 export default function AdminPartnersPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -81,12 +80,9 @@ export default function AdminPartnersPage() {
 
   return (
     <div className="mx-auto max-w-xl space-y-5">
-      <div className="border-b border-ink/15 pb-4">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
-          Quản trị hệ thống
-        </p>
-        <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Tạo tài khoản đối tác</h1>
-        <p className="mt-1 text-sm text-ash">
+      <div>
+        <h1 className="text-2xl font-bold text-text">Tạo tài khoản đối tác</h1>
+        <p className="mt-1 text-sm text-muted">
           Cấp tài khoản đối tác để đăng nhập quản lý khách sạn và loại phòng.
         </p>
       </div>
@@ -94,7 +90,7 @@ export default function AdminPartnersPage() {
       {createdPartner && (
         <Alert kind="success">
           <div>
-            <p className="font-semibold">Tạo tài khoản đối tác thành công</p>
+            <p className="font-bold">Tạo tài khoản đối tác thành công!</p>
             <ul className="mt-2 space-y-1 text-xs">
               <li>ID: <b>#{createdPartner.id}</b></li>
               <li>Tên đăng nhập: <b>{createdPartner.username}</b></li>

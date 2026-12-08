@@ -4,6 +4,7 @@ import { api } from '../../api.js';
 import {
   Alert,
   Button,
+  Card,
   EmptyState,
   ErrorState,
   Input,
@@ -12,7 +13,6 @@ import {
 } from '../../components/ui.jsx';
 import { formatVND } from '../../utils/format.js';
 
-// Trang quản lý loại phòng của khách sạn cho PARTNER.
 export default function PartnerRoomTypesPage() {
   const { hotelId } = useParams();
 
@@ -140,15 +140,15 @@ export default function PartnerRoomTypesPage() {
   return (
     <div className="space-y-5">
       <div>
-        <Button variant="link" to="/partner/hotels" className="text-xs uppercase tracking-[0.14em]">
+        <Button variant="link" to="/partner/hotels">
           ← Về danh sách khách sạn của tôi
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/15 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-serif text-2xl font-semibold text-ink">Loại phòng: {hotel?.name}</h1>
-          <p className="mt-1 text-sm text-ash">
+          <h1 className="text-2xl font-bold text-text">Loại phòng: {hotel?.name}</h1>
+          <p className="mt-1 text-sm text-muted">
             {hotel?.city} · {hotel?.address}
           </p>
         </div>
@@ -171,24 +171,24 @@ export default function PartnerRoomTypesPage() {
       )}
 
       {!loading && rooms && rooms.length > 0 && (
-        <div className="divide-y divide-ink/15 border border-ink/15 bg-ivory">
+        <div className="space-y-3">
           {rooms.map((r) => (
-            <div key={r.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
+            <Card key={r.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
               <div className="min-w-0 flex-1">
-                <h2 className="font-serif text-lg font-semibold text-ink">{r.name}</h2>
-                <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ash">
-                  <span>Sức chứa: <b className="font-medium text-ink">{r.capacity} người</b></span>
-                  <span>Tổng số phòng: <b className="font-medium text-ink">{r.totalRooms} phòng</b></span>
+                <h2 className="text-lg font-bold text-text">{r.name}</h2>
+                <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted">
+                  <span>Sức chứa: <b className="text-text">{r.capacity} người</b></span>
+                  <span>Tổng số phòng: <b className="text-text">{r.totalRooms} phòng</b></span>
                   <span>
-                    Giá mỗi đêm: <b className="font-semibold text-lacquer">{formatVND(r.pricePerNight)}</b>
+                    Giá mỗi đêm: <b className="text-primary">{formatVND(r.pricePerNight)}</b>
                   </span>
                 </div>
-                {r.description && <p className="mt-2 text-sm text-ink/85">{r.description}</p>}
+                {r.description && <p className="mt-2 text-sm text-text/85">{r.description}</p>}
               </div>
-              <Button variant="secondary" className="!px-3 !py-1.5 !text-xs" onClick={() => openEditModal(r)}>
+              <Button variant="secondary" className="!px-3.5 !py-1.5 !text-xs" onClick={() => openEditModal(r)}>
                 Sửa loại phòng
               </Button>
-            </div>
+            </Card>
           ))}
         </div>
       )}
@@ -242,10 +242,7 @@ export default function PartnerRoomTypesPage() {
             />
           </div>
           <div>
-            <label
-              htmlFor="rtDesc"
-              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
-            >
+            <label htmlFor="rtDesc" className="mb-1.5 block text-xs font-semibold text-muted">
               Mô tả loại phòng (tuỳ chọn)
             </label>
             <textarea
@@ -255,7 +252,7 @@ export default function PartnerRoomTypesPage() {
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Giường, hướng nhìn, bố trí..."
               maxLength={2000}
-              className="block w-full rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink focus:ring-1 focus:ring-ink"
+              className="block w-full rounded-input border border-primary/20 bg-surface px-3.5 py-2.5 text-sm text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
           </div>
 

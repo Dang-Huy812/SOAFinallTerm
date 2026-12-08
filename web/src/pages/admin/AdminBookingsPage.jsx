@@ -21,7 +21,6 @@ const STATUS_OPTIONS = [
   ['FAILED', 'Thất bại'],
 ];
 
-// Trang quản lý tất cả booking của ADMIN.
 export default function AdminBookingsPage() {
   const [status, setStatus] = useState('');
   const [hotelIdInput, setHotelIdInput] = useState('');
@@ -64,28 +63,24 @@ export default function AdminBookingsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="border-b border-ink/15 pb-4">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
-          Quản trị hệ thống
+      <div>
+        <h1 className="text-2xl font-bold text-text">Tất cả booking</h1>
+        <p className="mt-1 text-sm text-muted">
+          Theo dõi toàn bộ đơn đặt phòng trong hệ thống, lọc theo trạng thái và mã khách sạn.
         </p>
-        <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Tất cả booking</h1>
       </div>
 
-      {/* Bộ lọc gọn */}
       <Card className="p-4">
         <form onSubmit={handleFilterSubmit} className="flex flex-wrap items-end gap-3">
           <div className="w-full sm:w-56">
-            <label
-              htmlFor="adStatus"
-              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
-            >
+            <label htmlFor="adStatus" className="mb-1.5 block text-xs font-semibold text-muted">
               Trạng thái
             </label>
             <select
               id="adStatus"
               value={status}
               onChange={(e) => setStatus(e.target.value)}
-              className="block w-full rounded-[2px] border border-ink/25 bg-ivory px-3 py-2.5 text-sm text-ink outline-none focus:border-ink"
+              className="block w-full rounded-input border border-primary/20 bg-surface px-3.5 py-2.5 text-sm text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
             >
               {STATUS_OPTIONS.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
@@ -131,7 +126,7 @@ export default function AdminBookingsPage() {
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-ink/20 bg-paper/70 text-[11px] uppercase tracking-[0.12em] text-ash">
+              <thead className="border-b border-primary/15 bg-primary-soft/50 text-xs uppercase text-muted">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Mã đơn</th>
                   <th className="px-4 py-3 font-semibold">Khách sạn</th>
@@ -143,30 +138,30 @@ export default function AdminBookingsPage() {
                   <th className="px-4 py-3 font-semibold">Tạo lúc</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-ink/10">
+              <tbody className="divide-y divide-primary/10">
                 {bookings.map((b) => (
-                  <tr key={b.id} className="hover:bg-paper/45">
-                    <td className="px-4 py-3 font-mono font-medium text-ink">#{b.id}</td>
+                  <tr key={b.id} className="hover:bg-background/70">
+                    <td className="px-4 py-3 font-mono font-semibold text-text">#{b.id}</td>
                     <td className="px-4 py-3">
-                      <p className="font-medium text-ink">{b.hotelName}</p>
-                      <p className="text-xs text-ash">ID #{b.hotelId}</p>
+                      <p className="font-semibold text-text">{b.hotelName}</p>
+                      <p className="text-xs text-muted">ID #{b.hotelId}</p>
                     </td>
-                    <td className="px-4 py-3 font-medium text-ink">{b.roomTypeName}</td>
+                    <td className="px-4 py-3 font-medium text-text">{b.roomTypeName}</td>
                     <td className="px-4 py-3">
-                      <p className="font-medium text-ink">{b.guestName}</p>
-                      <p className="text-xs text-ash">{b.guestPhone} · {b.guests} khách</p>
+                      <p className="font-semibold text-text">{b.guestName}</p>
+                      <p className="text-xs text-muted">{b.guestPhone} · {b.guests} khách</p>
                     </td>
-                    <td className="px-4 py-3 text-ink">
+                    <td className="px-4 py-3 text-text">
                       <p>{formatDate(b.checkIn)} → {formatDate(b.checkOut)}</p>
-                      <p className="text-xs text-ash">({b.nights} đêm)</p>
+                      <p className="text-xs text-muted">({b.nights} đêm)</p>
                     </td>
-                    <td className="px-4 py-3 font-mono font-semibold text-lacquer">
+                    <td className="px-4 py-3 font-mono font-bold text-primary">
                       {formatVND(b.totalAmount)}
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge value={b.status} />
                     </td>
-                    <td className="px-4 py-3 text-xs text-ash">{formatDateTime(b.createdAt)}</td>
+                    <td className="px-4 py-3 text-xs text-muted">{formatDateTime(b.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>

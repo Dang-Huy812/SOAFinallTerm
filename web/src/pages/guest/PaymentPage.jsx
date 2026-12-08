@@ -6,7 +6,7 @@ import { Alert, Button, Card, Spinner, getStatusLabel } from '../../components/u
 import useCountdown, { formatMMSS } from '../../hooks/useCountdown.js';
 import { formatDate, formatVND } from '../../utils/format.js';
 
-const HOLD_TOTAL_SECONDS = 600; // 10 phút
+const HOLD_TOTAL_SECONDS = 600;
 
 function HoldTimerRing({ seconds, has, expired }) {
   const r = 42;
@@ -25,18 +25,17 @@ function HoldTimerRing({ seconds, has, expired }) {
             cy="50"
             r={r}
             fill="none"
-            stroke="#1F1D1A"
-            strokeOpacity="0.12"
-            strokeWidth="4"
+            stroke="#E0F2FE"
+            strokeWidth="6"
           />
           <circle
             cx="50"
             cy="50"
             r={r}
             fill="none"
-            stroke={isUrgent ? '#9B2C1F' : '#1F4D45'}
-            strokeWidth="4"
-            strokeLinecap="butt"
+            stroke={isUrgent ? '#C81E4A' : '#0369A1'}
+            strokeWidth="6"
+            strokeLinecap="round"
             strokeDasharray={c}
             strokeDashoffset={offset}
             className="transition-[stroke-dashoffset,stroke] duration-500"
@@ -44,7 +43,7 @@ function HoldTimerRing({ seconds, has, expired }) {
         </svg>
         <span
           className={`absolute font-mono text-lg font-bold ${
-            isUrgent ? 'text-lacquer' : 'text-jade'
+            isUrgent ? 'text-danger' : 'text-primary'
           }`}
         >
           {expired ? '00:00' : has ? formatMMSS(safeSeconds) : '--:--'}
@@ -52,13 +51,13 @@ function HoldTimerRing({ seconds, has, expired }) {
       </div>
 
       <div className="text-sm">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
+        <p className="text-xs font-bold uppercase tracking-wider text-muted">
           Thời hạn giữ chỗ
         </p>
         {expired ? (
-          <p className="mt-1 font-medium text-lacquer">Giữ chỗ đã hết hạn.</p>
+          <p className="mt-1 font-semibold text-danger">Giữ chỗ đã hết hạn.</p>
         ) : (
-          <p className={`mt-1 leading-relaxed ${isUrgent ? 'font-medium text-lacquer' : 'text-ink/85'}`}>
+          <p className={`mt-1 leading-relaxed ${isUrgent ? 'font-semibold text-danger' : 'text-text'}`}>
             {isUrgent
               ? 'Còn dưới 2 phút — vui lòng hoàn tất thanh toán ngay.'
               : 'Hãy nhập mã OTP và thanh toán trước khi đồng hồ về 00:00.'}
@@ -69,7 +68,6 @@ function HoldTimerRing({ seconds, has, expired }) {
   );
 }
 
-// Trang thanh toán: vòng tròn SVG đếm ngược, OTP 6 ô (một input thật), vé xác nhận có con dấu.
 export default function PaymentPage() {
   const { bookingId } = useParams();
   const navigate = useNavigate();
@@ -78,14 +76,13 @@ export default function PaymentPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  // idle: chưa gửi OTP | sent: đã gửi, đang nhập | success: thanh toán xong
   const [phase, setPhase] = useState('idle');
   const [otp, setOtp] = useState('');
   const [otpFocused, setOtpFocused] = useState(false);
   const [sentTo, setSentTo] = useState('');
   const [otpExpiresAt, setOtpExpiresAt] = useState(null);
-  const [resendAllowedAt, setResendAllowedAt] = useState(0); // epoch ms
-  const [actionError, setActionError] = useState(null); // { code, message }
+  const [resendAllowedAt, setResendAllowedAt] = useState(0);
+  const [actionError, setActionError] = useState(null);
   const [holdExpired, setHoldExpired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
@@ -108,7 +105,6 @@ export default function PaymentPage() {
   const otpLeft = useCountdown(otpExpiresAt);
   const resendLeft = useCountdown(resendAllowedAt || null);
 
-  // Giữ chỗ hết hạn -> khoá mọi thao tác
   useEffect(() => {
     if (holdGone && booking && (booking.status === 'HOLD' || booking.status === 'OTP_SENT')) {
       setHoldExpired(true);
@@ -187,82 +183,64 @@ export default function PaymentPage() {
     );
   }
 
-  // ---- Tấm vé thành công có con dấu "Đã xác nhận" ----
   if (phase === 'success' && result) {
     return (
-      <div className="animate-editorial-in mx-auto max-w-xl">
+      <div className="animate-fade-in mx-auto max-w-xl">
         <BookingSteps currentStep={3} />
 
-        <div className="relative border border-ink/25 bg-ivory">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-ink/15 bg-paper/70 px-6 py-6 sm:px-8">
+        <Card className="overflow-hidden shadow-soft-lg">
+          <div className="flex flex-wrap items-start justify-between gap-4 bg-gradient-to-r from-[#E0F2FE] to-[#CCFBF1] px-6 py-6 sm:px-8">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-jade">
-                Vé xác nhận lưu trú
-              </p>
-              <h1 className="mt-1 font-serif text-3xl font-semibold text-ink">
-                Đặt phòng thành công
+              <span className="inline-block rounded-full bg-success px-3 py-1 text-xs font-bold text-white">
+                Đã xác nhận
+              </span>
+              <h1 className="mt-2 text-2xl font-bold text-text sm:text-3xl">
+                Đặt phòng thành công!
               </h1>
-              <p className="mt-1 text-sm text-ash">
+              <p className="mt-1 text-sm text-muted">
                 Email xác nhận đã được gửi tới hộp thư của bạn.
               </p>
-            </div>
-
-            {/* Con dấu Đã xác nhận */}
-            <div
-              className="select-none rounded-[2px] border-2 border-jade px-3 py-1.5 text-center font-serif text-xs font-bold uppercase tracking-[0.18em] text-jade"
-              style={{ transform: 'rotate(-6deg)' }}
-            >
-              Đã xác nhận
             </div>
           </div>
 
           <dl className="space-y-3 px-6 py-6 text-sm sm:px-8">
             <div className="flex justify-between">
-              <dt className="text-ash">Mã đặt phòng</dt>
-              <dd className="font-mono font-semibold text-ink">#{result.booking.id}</dd>
+              <dt className="text-muted">Mã đặt phòng</dt>
+              <dd className="font-mono font-bold text-text">#{result.booking.id}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-ash">Khách sạn</dt>
-              <dd className="font-medium text-ink">{result.booking.hotelName}</dd>
+              <dt className="text-muted">Khách sạn</dt>
+              <dd className="font-semibold text-text">{result.booking.hotelName}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-ash">Loại phòng</dt>
-              <dd className="text-ink">{result.booking.roomTypeName}</dd>
+              <dt className="text-muted">Loại phòng</dt>
+              <dd className="text-text">{result.booking.roomTypeName}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-ash">Thời gian</dt>
-              <dd className="text-ink">
+              <dt className="text-muted">Thời gian</dt>
+              <dd className="text-text">
                 {formatDate(result.booking.checkIn)} → {formatDate(result.booking.checkOut)} ({result.booking.nights} đêm)
               </dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-ash">Người ở</dt>
-              <dd className="text-ink">{result.booking.guestName}</dd>
+              <dt className="text-muted">Người ở</dt>
+              <dd className="text-text">{result.booking.guestName}</dd>
             </div>
           </dl>
 
-          {/* Đường răng cưa cuống vé */}
-          <div className="relative flex items-center px-2">
-            <span className="-ml-4 h-4 w-4 rounded-full border-r border-ink/25 bg-paper" aria-hidden="true" />
-            <div className="mx-1 flex-1 border-t border-dashed border-ink/30" />
-            <span className="-mr-4 h-4 w-4 rounded-full border-l border-ink/25 bg-paper" aria-hidden="true" />
-          </div>
-
-          <div className="space-y-2 px-6 py-6 sm:px-8">
+          <div className="border-t border-primary/10 bg-background/60 px-6 py-6 sm:px-8">
             <div className="flex items-baseline justify-between">
-              <span className="text-xs font-semibold uppercase tracking-[0.14em] text-ash">
-                Tổng tiền đã trả
-              </span>
-              <span className="font-serif text-2xl font-semibold text-ink">
+              <span className="text-sm font-semibold text-muted">Tổng tiền đã trả</span>
+              <span className="text-2xl font-bold text-primary">
                 {formatVND(result.booking.totalAmount)}
               </span>
             </div>
-            <div className="flex items-baseline justify-between text-sm">
-              <span className="text-ash">Số dư ví còn lại</span>
-              <span className="font-semibold text-jade">{formatVND(result.payment.balanceAfter)}</span>
+            <div className="mt-2 flex items-baseline justify-between text-sm">
+              <span className="text-muted">Số dư ví còn lại</span>
+              <span className="font-bold text-success">{formatVND(result.payment.balanceAfter)}</span>
             </div>
 
-            <div className="mt-6 flex flex-wrap justify-end gap-3 pt-4">
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
               <Button variant="secondary" to="/bookings">
                 Booking của tôi
               </Button>
@@ -271,20 +249,19 @@ export default function PaymentPage() {
               </Button>
             </div>
           </div>
-        </div>
+        </Card>
       </div>
     );
   }
 
-  // ---- Booking không còn ở trạng thái giữ chỗ ----
   if (booking.status === 'CONFIRMED') {
     return (
       <Card className="mx-auto max-w-lg p-8 text-center">
-        <h1 className="font-serif text-2xl font-semibold text-ink">
+        <h1 className="text-xl font-bold text-text">
           Booking #{booking.id} đã được xác nhận và thanh toán.
         </h1>
         <div className="mt-5">
-          <Button variant="secondary" to="/bookings">
+          <Button variant="primary" to="/bookings">
             Xem booking của tôi
           </Button>
         </div>
@@ -294,11 +271,11 @@ export default function PaymentPage() {
   if (['CANCELLED', 'EXPIRED', 'FAILED'].includes(booking.status)) {
     return (
       <Card className="mx-auto max-w-lg p-8 text-center">
-        <h1 className="font-serif text-2xl font-semibold text-ink">
+        <h1 className="text-xl font-bold text-text">
           Booking #{booking.id} đã ở trạng thái “{getStatusLabel(booking.status)}”, không thể thanh toán.
         </h1>
         <div className="mt-5">
-          <Button variant="secondary" to="/">
+          <Button variant="primary" to="/">
             Về trang tìm phòng
           </Button>
         </div>
@@ -310,9 +287,9 @@ export default function PaymentPage() {
   const activeBoxIndex = Math.min(otp.length, 5);
 
   return (
-    <div className="animate-editorial-in mx-auto max-w-2xl space-y-6">
+    <div className="animate-fade-in mx-auto max-w-2xl space-y-6">
       <div>
-        <Button variant="link" to="/bookings" className="text-xs uppercase tracking-[0.14em]">
+        <Button variant="link" to="/bookings">
           ← Về booking của tôi
         </Button>
       </div>
@@ -320,48 +297,43 @@ export default function PaymentPage() {
       <BookingSteps currentStep={2} />
 
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
-          Xác nhận thanh toán
-        </p>
-        <h1 className="mt-1 font-serif text-3xl font-semibold text-ink">
+        <h1 className="text-2xl font-bold text-text sm:text-3xl">
           Thanh toán booking #{booking.id}
         </h1>
       </div>
 
       {/* Đồng hồ giữ chỗ SVG + tóm tắt đơn */}
       <Card className="p-6">
-        <div className="border-b border-ink/15 pb-5">
+        <div className="border-b border-primary/10 pb-5">
           <HoldTimerRing seconds={hold.seconds} has={hold.has} expired={holdExpired} />
         </div>
 
         <dl className="mt-5 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
           <div>
-            <dt className="text-xs uppercase tracking-wider text-ash">Khách sạn</dt>
-            <dd className="mt-0.5 font-medium text-ink">{booking.hotelName}</dd>
+            <dt className="text-xs font-semibold text-muted">Khách sạn</dt>
+            <dd className="mt-0.5 font-semibold text-text">{booking.hotelName}</dd>
           </div>
           <div>
-            <dt className="text-xs uppercase tracking-wider text-ash">Loại phòng</dt>
-            <dd className="mt-0.5 text-ink">{booking.roomTypeName}</dd>
+            <dt className="text-xs font-semibold text-muted">Loại phòng</dt>
+            <dd className="mt-0.5 text-text">{booking.roomTypeName}</dd>
           </div>
           <div>
-            <dt className="text-xs uppercase tracking-wider text-ash">Thời gian</dt>
-            <dd className="mt-0.5 text-ink">
+            <dt className="text-xs font-semibold text-muted">Thời gian</dt>
+            <dd className="mt-0.5 text-text">
               {formatDate(booking.checkIn)} → {formatDate(booking.checkOut)}
             </dd>
           </div>
           <div>
-            <dt className="text-xs uppercase tracking-wider text-ash">Người lưu trú</dt>
-            <dd className="mt-0.5 text-ink">
+            <dt className="text-xs font-semibold text-muted">Người lưu trú</dt>
+            <dd className="mt-0.5 text-text">
               {booking.guestName} · {booking.guestPhone}
             </dd>
           </div>
         </dl>
 
-        <div className="mt-5 flex items-baseline justify-between border-t border-ink/15 pt-4">
-          <span className="text-xs font-semibold uppercase tracking-[0.14em] text-ash">
-            Tổng thanh toán bằng ví
-          </span>
-          <span className="font-serif text-2xl font-semibold text-lacquer">
+        <div className="mt-5 flex items-baseline justify-between border-t border-primary/10 pt-4">
+          <span className="text-sm font-semibold text-muted">Tổng thanh toán bằng ví</span>
+          <span className="text-2xl font-bold text-primary">
             {formatVND(booking.totalAmount)}
           </span>
         </div>
@@ -387,7 +359,7 @@ export default function PaymentPage() {
 
       {holdExpired ? (
         <Card className="p-8 text-center">
-          <p className="text-sm text-ash">
+          <p className="text-sm text-muted">
             Thời hạn giữ chỗ đã kết thúc, booking này sẽ tự động chuyển sang trạng thái hết hạn.
           </p>
           <Button className="mt-5" onClick={() => navigate('/')}>
@@ -396,10 +368,10 @@ export default function PaymentPage() {
         </Card>
       ) : !isOtpSent ? (
         <Card className="p-6 text-center sm:p-8">
-          <h2 className="font-serif text-xl font-semibold text-ink">Xác thực qua email</h2>
-          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-ash">
+          <h2 className="text-xl font-bold text-text">Xác thực qua email</h2>
+          <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted">
             Chúng tôi sẽ gửi mã OTP 6 chữ số vào email của bạn để xác nhận thanh toán{' '}
-            <span className="font-semibold text-ink">{formatVND(booking.totalAmount)}</span>.
+            <span className="font-bold text-text">{formatVND(booking.totalAmount)}</span>.
           </p>
           <Button className="mt-6 w-full sm:w-auto" onClick={sendOtp} disabled={busy}>
             {busy ? 'Đang gửi...' : 'Gửi mã OTP'}
@@ -408,31 +380,28 @@ export default function PaymentPage() {
       ) : (
         <Card className="p-6 sm:p-8">
           <div className="mb-5 text-sm">
-            <h2 className="font-serif text-xl font-semibold text-ink">Nhập mã OTP (6 chữ số)</h2>
-            <p className="mt-1 text-ash">
-              Mã OTP đã gửi tới <span className="font-medium text-ink">{sentTo || 'email của bạn'}</span>
+            <h2 className="text-xl font-bold text-text">Nhập mã OTP (6 chữ số)</h2>
+            <p className="mt-1 text-muted">
+              Mã OTP đã gửi tới <span className="font-semibold text-text">{sentTo || 'email của bạn'}</span>
               {otpExpiresAt && otpLeft.has && !otpLeft.expired && (
                 <>
                   {' '}
-                  · hiệu lực còn <span className="font-mono font-bold text-ink">{formatMMSS(otpLeft.seconds)}</span>
+                  · hiệu lực còn <span className="font-mono font-bold text-primary">{formatMMSS(otpLeft.seconds)}</span>
                 </>
               )}
               {otpExpiresAt && otpLeft.has && otpLeft.expired && (
-                <span className="font-medium text-lacquer"> · mã đã hết hiệu lực</span>
+                <span className="font-semibold text-danger"> · mã đã hết hiệu lực</span>
               )}
             </p>
           </div>
 
           <form onSubmit={submitOtp} className="space-y-5" noValidate>
             <div>
-              <label
-                htmlFor="otp"
-                className="mb-2 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
-              >
+              <label htmlFor="otp" className="mb-2 block text-xs font-semibold text-muted">
                 Mã xác thực 6 chữ số (có thể dán trực tiếp)
               </label>
 
-              {/* 6 ô hiển thị nằm dưới MỘT thẻ input thật để dán mã và tự điền hoạt động chuẩn */}
+              {/* 6 ô hiển thị nằm dưới MỘT thẻ input thật */}
               <div className="relative mx-auto max-w-sm">
                 <div className="grid grid-cols-6 gap-2 sm:gap-3" aria-hidden="true">
                   {[0, 1, 2, 3, 4, 5].map((idx) => {
@@ -441,15 +410,15 @@ export default function PaymentPage() {
                     return (
                       <div
                         key={idx}
-                        className={`flex h-14 items-center justify-center rounded-[2px] border font-mono text-2xl font-semibold transition-colors ${
+                        className={`flex h-14 items-center justify-center rounded-input border font-mono text-2xl font-bold transition-colors ${
                           isCurrent
-                            ? 'border-lacquer bg-ivory ring-2 ring-lacquer/30'
+                            ? 'border-primary bg-surface ring-2 ring-primary/25'
                             : char
-                              ? 'border-ink/60 bg-ivory text-ink'
-                              : 'border-ink/25 bg-paper/60 text-ash'
+                              ? 'border-primary/60 bg-surface text-text'
+                              : 'border-primary/20 bg-background text-muted'
                         }`}
                       >
-                        {char || (isCurrent ? <span className="h-6 w-0.5 animate-pulse bg-lacquer" /> : '')}
+                        {char || (isCurrent ? <span className="h-6 w-0.5 animate-pulse bg-primary" /> : '')}
                       </div>
                     );
                   })}
@@ -476,7 +445,7 @@ export default function PaymentPage() {
 
           <div className="mt-4 text-center">
             {resendAllowedAt > Date.now() ? (
-              <span className="text-xs text-ash">
+              <span className="text-xs text-muted">
                 Gửi lại mã sau <span className="font-mono font-semibold">{resendLeft.has ? formatMMSS(resendLeft.seconds) : '00:30'}</span>
               </span>
             ) : (

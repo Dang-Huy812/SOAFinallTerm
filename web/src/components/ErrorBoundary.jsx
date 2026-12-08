@@ -2,7 +2,6 @@ import React from 'react';
 import CityArt from './CityArt.jsx';
 import { Button, Card } from './ui.jsx';
 
-// Error Boundary ngăn màn hình trắng khi phát sinh lỗi JavaScript render.
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -28,18 +27,13 @@ export default class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-paper p-4">
+        <div className="flex min-h-screen items-center justify-center bg-background p-4">
           <Card className="max-w-md p-8 text-center">
-            <div className="mx-auto mb-5 w-44">
+            <div className="mx-auto mb-5 w-48">
               <CityArt city="" hotelId={2} className="h-28 w-full" />
             </div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
-              Gián đoạn hiển thị
-            </p>
-            <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">
-              Đã xảy ra sự cố không mong muốn
-            </h1>
-            <p className="mt-2 text-sm leading-relaxed text-ash">
+            <h1 className="text-xl font-bold text-text">Đã xảy ra sự cố không mong muốn</h1>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
               Giao diện tạm thời gặp trục trặc khi tải nội dung. Vui lòng tải lại trang hoặc quay về trang chủ.
             </p>
             <div className="mt-6 flex justify-center gap-3">

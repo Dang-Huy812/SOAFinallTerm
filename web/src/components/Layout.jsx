@@ -3,8 +3,6 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { homePathForRole, useAuth } from '../auth.jsx';
 import { Button } from './ui.jsx';
 
-// Mục điều hướng theo role; phân quyền thật do backend đảm nhiệm,
-// menu chỉ để tiện dụng (giấu link của role khác).
 const NAV_BY_ROLE = {
   GUEST: [
     { to: '/', label: 'Tìm phòng', end: true },
@@ -34,28 +32,29 @@ export default function Layout() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-paper text-ink">
-      <header className="sticky top-0 z-40 border-b border-ink/15 bg-ivory/95 backdrop-blur-sm">
+    <div className="flex min-h-screen flex-col bg-background text-text">
+      <header className="sticky top-0 z-40 border-b border-primary/10 bg-surface/95 backdrop-blur-sm">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-8">
             <Link
               to={homePathForRole(user.role)}
-              className="font-serif text-xl font-semibold tracking-tight text-ink transition-colors hover:text-lacquer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer"
+              className="flex items-center gap-2 text-lg font-bold text-primary transition-colors hover:text-primary-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
-              KS Booking
+              <span className="inline-block h-3 w-3 rounded-full bg-sun" aria-hidden="true" />
+              <span>KS Booking</span>
             </Link>
 
-            <nav aria-label="Điều hướng chính" className="hidden items-center gap-6 md:flex">
+            <nav aria-label="Điều hướng chính" className="hidden items-center gap-2 md:flex">
               {items.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   end={item.end}
                   className={({ isActive }) =>
-                    `relative py-5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer ${
+                    `rounded-full px-4 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       isActive
-                        ? 'text-ink after:absolute after:bottom-0 after:left-0 after:right-0 after:h-[2px] after:bg-lacquer'
-                        : 'text-ash hover:text-ink'
+                        ? 'bg-primary-soft text-primary'
+                        : 'text-muted hover:bg-background hover:text-text'
                     }`
                   }
                 >
@@ -65,34 +64,32 @@ export default function Layout() {
             </nav>
           </div>
 
-          <div className="hidden items-center gap-4 md:flex">
+          <div className="hidden items-center gap-3 md:flex">
             <div className="flex items-center gap-2 text-sm">
-              <span className="font-medium text-ink">{user.fullName}</span>
-              <span className="rounded-[2px] border border-brass/50 bg-paper px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-ash">
+              <span className="font-semibold text-text">{user.fullName}</span>
+              <span className="rounded-full bg-sun px-2.5 py-0.5 text-xs font-semibold text-text">
                 {ROLE_LABELS[user.role] || user.role}
               </span>
             </div>
-            <Button variant="secondary" className="!px-3.5 !py-1.5 !text-xs" onClick={handleLogout}>
+            <Button variant="secondary" className="!px-4 !py-1.5 !text-xs" onClick={handleLogout}>
               Đăng xuất
             </Button>
           </div>
 
-          {/* Nút menu gọn trên mobile */}
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
             aria-expanded={menuOpen}
             aria-label={menuOpen ? 'Đóng menu' : 'Mở menu'}
-            className="inline-flex items-center gap-2 rounded-[2px] border border-ink/20 bg-paper px-3 py-1.5 text-xs font-medium uppercase tracking-wider text-ink md:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer"
+            className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-surface px-3.5 py-1.5 text-xs font-semibold text-text md:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <span>{menuOpen ? 'Đóng' : 'Menu'}</span>
             <span aria-hidden="true">{menuOpen ? '✕' : '☰'}</span>
           </button>
         </div>
 
-        {/* Ngăn kéo menu trên mobile */}
         {menuOpen && (
-          <div className="border-t border-ink/15 bg-ivory px-4 py-4 md:hidden">
+          <div className="border-t border-primary/10 bg-surface px-4 py-4 md:hidden">
             <nav aria-label="Điều hướng di động" className="flex flex-col space-y-1">
               {items.map((item) => (
                 <NavLink
@@ -101,10 +98,10 @@ export default function Layout() {
                   end={item.end}
                   onClick={() => setMenuOpen(false)}
                   className={({ isActive }) =>
-                    `border-l-2 px-3 py-2.5 text-sm font-medium ${
+                    `rounded-input px-3.5 py-2.5 text-sm font-semibold ${
                       isActive
-                        ? 'border-lacquer bg-paper text-ink'
-                        : 'border-transparent text-ash hover:bg-paper/60 hover:text-ink'
+                        ? 'bg-primary-soft text-primary'
+                        : 'text-muted hover:bg-background hover:text-text'
                     }`
                   }
                 >
@@ -112,14 +109,14 @@ export default function Layout() {
                 </NavLink>
               ))}
             </nav>
-            <div className="mt-4 flex items-center justify-between border-t border-ink/15 pt-4">
-              <div className="text-sm">
-                <span className="font-medium text-ink">{user.fullName}</span>
-                <span className="ml-2 rounded-[2px] border border-brass/50 bg-paper px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-ash">
+            <div className="mt-4 flex items-center justify-between border-t border-primary/10 pt-4">
+              <div className="flex items-center gap-2 text-sm">
+                <span className="font-semibold text-text">{user.fullName}</span>
+                <span className="rounded-full bg-sun px-2 py-0.5 text-xs font-semibold text-text">
                   {ROLE_LABELS[user.role] || user.role}
                 </span>
               </div>
-              <Button variant="secondary" className="!px-3 !py-1.5 !text-xs" onClick={handleLogout}>
+              <Button variant="secondary" className="!px-3.5 !py-1.5 !text-xs" onClick={handleLogout}>
                 Đăng xuất
               </Button>
             </div>
@@ -131,10 +128,10 @@ export default function Layout() {
         <Outlet />
       </main>
 
-      <footer className="border-t border-ink/15 bg-ivory/70">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-2 px-4 py-5 text-xs text-ash sm:flex-row sm:items-center sm:px-6">
-          <span className="font-serif text-sm text-ink">KS Booking</span>
-          <span>Lưu trú &amp; Lữ hành Đông Dương · Thanh toán ví nội bộ</span>
+      <footer className="border-t border-primary/10 bg-surface/80">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-2 px-4 py-5 text-xs text-muted sm:flex-row sm:items-center sm:px-6">
+          <span className="font-bold text-primary">KS Booking</span>
+          <span>Đặt phòng khách sạn trực tuyến · Thanh toán ví nội bộ</span>
         </div>
       </footer>
     </div>

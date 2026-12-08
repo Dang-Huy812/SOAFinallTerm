@@ -21,7 +21,6 @@ const STATUS_OPTIONS = [
   ['FAILED', 'Thất bại'],
 ];
 
-// Trang "Booking của khách sạn" cho PARTNER.
 export default function PartnerBookingsPage() {
   const { hotelId } = useParams();
 
@@ -68,28 +67,28 @@ export default function PartnerBookingsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <Button variant="link" to="/partner/hotels" className="text-xs uppercase tracking-[0.14em]">
+        <Button variant="link" to="/partner/hotels">
           ← Về danh sách khách sạn của tôi
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/15 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-serif text-2xl font-semibold text-ink">Booking: {hotel?.name}</h1>
-          <p className="mt-1 text-sm text-ash">
+          <h1 className="text-2xl font-bold text-text">Booking: {hotel?.name}</h1>
+          <p className="mt-1 text-sm text-muted">
             {hotel?.city} · {hotel?.address}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <label htmlFor="bStatus" className="text-xs font-semibold uppercase tracking-wider text-ash">
+          <label htmlFor="bStatus" className="text-xs font-semibold text-muted">
             Trạng thái:
           </label>
           <select
             id="bStatus"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink"
+            className="rounded-input border border-primary/20 bg-surface px-3.5 py-2 text-sm text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           >
             {STATUS_OPTIONS.map(([value, label]) => (
               <option key={value} value={value}>{label}</option>
@@ -113,7 +112,7 @@ export default function PartnerBookingsPage() {
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-ink/20 bg-paper/70 text-[11px] uppercase tracking-[0.12em] text-ash">
+              <thead className="border-b border-primary/15 bg-primary-soft/50 text-xs uppercase text-muted">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Mã đơn</th>
                   <th className="px-4 py-3 font-semibold">Loại phòng</th>
@@ -124,26 +123,26 @@ export default function PartnerBookingsPage() {
                   <th className="px-4 py-3 font-semibold">Ngày tạo</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-ink/10">
+              <tbody className="divide-y divide-primary/10">
                 {bookings.map((b) => (
-                  <tr key={b.id} className="hover:bg-paper/45">
-                    <td className="px-4 py-3 font-mono font-medium text-ink">#{b.id}</td>
-                    <td className="px-4 py-3 font-medium text-ink">{b.roomTypeName}</td>
+                  <tr key={b.id} className="hover:bg-background/70">
+                    <td className="px-4 py-3 font-mono font-semibold text-text">#{b.id}</td>
+                    <td className="px-4 py-3 font-semibold text-text">{b.roomTypeName}</td>
                     <td className="px-4 py-3">
-                      <p className="font-medium text-ink">{b.guestName}</p>
-                      <p className="text-xs text-ash">{b.guestPhone} · {b.guests} khách</p>
+                      <p className="font-semibold text-text">{b.guestName}</p>
+                      <p className="text-xs text-muted">{b.guestPhone} · {b.guests} khách</p>
                     </td>
-                    <td className="px-4 py-3 text-ink">
+                    <td className="px-4 py-3 text-text">
                       <p>{formatDate(b.checkIn)} → {formatDate(b.checkOut)}</p>
-                      <p className="text-xs text-ash">({b.nights} đêm)</p>
+                      <p className="text-xs text-muted">({b.nights} đêm)</p>
                     </td>
-                    <td className="px-4 py-3 font-mono font-semibold text-lacquer">
+                    <td className="px-4 py-3 font-mono font-bold text-primary">
                       {formatVND(b.totalAmount)}
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge value={b.status} />
                     </td>
-                    <td className="px-4 py-3 text-xs text-ash">{formatDateTime(b.createdAt)}</td>
+                    <td className="px-4 py-3 text-xs text-muted">{formatDateTime(b.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>

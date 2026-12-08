@@ -14,21 +14,17 @@ import { calcNights, formatVND, validateStay } from '../../utils/format.js';
 
 const QUICK_CITIES = ['Hà Nội', 'Đà Nẵng', 'TP. Hồ Chí Minh'];
 
-// Trang tìm khách sạn: lưu điều kiện tìm vào URL query để quay lại không mất kết quả.
+// Trang tìm phòng: hero gradient trời và biển, thanh tìm kiếm lớn nổi bật nhất,
+// kết quả dạng lưới thẻ đều, giá rõ ràng. Lưu điều kiện tìm vào URL query.
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const initialCity = searchParams.get('city') || '';
-  const initialCheckIn = searchParams.get('checkIn') || '';
-  const initialCheckOut = searchParams.get('checkOut') || '';
-  const initialGuests = searchParams.get('guests') || '2';
+  const [city, setCity] = useState(searchParams.get('city') || '');
+  const [checkIn, setCheckIn] = useState(searchParams.get('checkIn') || '');
+  const [checkOut, setCheckOut] = useState(searchParams.get('checkOut') || '');
+  const [guests, setGuests] = useState(searchParams.get('guests') || '2');
 
-  const [city, setCity] = useState(initialCity);
-  const [checkIn, setCheckIn] = useState(initialCheckIn);
-  const [checkOut, setCheckOut] = useState(initialCheckOut);
-  const [guests, setGuests] = useState(initialGuests);
-
-  const [hotels, setHotels] = useState(null); // null = chưa tìm
+  const [hotels, setHotels] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [submitted, setSubmitted] = useState(false);
@@ -52,7 +48,6 @@ export default function SearchPage() {
     }
   }, []);
 
-  // Tự động khôi phục kết quả khi URL đã có đủ ngày hợp lệ (VD: quay lại từ trang chi tiết)
   useEffect(() => {
     const qCity = searchParams.get('city') || '';
     const qIn = searchParams.get('checkIn') || '';
@@ -108,28 +103,28 @@ export default function SearchPage() {
   const nightsCount = validDates ? calcNights(checkIn, checkOut) : 0;
 
   return (
-    <div className="animate-editorial-in space-y-10">
-      {/* Hero tạp chí lữ hành */}
+    <div className="animate-fade-in space-y-8">
+      {/* Hero sáng gradient trời và biển */}
       <section className="relative">
-        <div className="grid grid-cols-1 items-center gap-8 border border-ink/15 bg-ivory px-6 pb-16 pt-8 sm:px-10 sm:pt-12 lg:grid-cols-12 lg:pb-20">
-          <div className="space-y-4 lg:col-span-7">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-lacquer">
-              Ấn phẩm lưu trú
-            </p>
-            <h1 className="font-serif text-3xl font-semibold leading-tight text-ink sm:text-4xl lg:text-5xl">
-              Tìm chốn dừng chân cho hành trình sắp tới
+        <div className="grid grid-cols-1 items-center gap-8 rounded-card bg-gradient-to-br from-[#E0F2FE] to-[#CCFBF1] px-6 pb-16 pt-8 shadow-soft sm:px-10 sm:pt-10 lg:grid-cols-12 lg:pb-20">
+          <div className="space-y-3 lg:col-span-7">
+            <span className="inline-block rounded-full bg-sun px-3.5 py-1 text-xs font-bold text-text">
+              Tìm phòng nhanh chóng
+            </span>
+            <h1 className="text-3xl font-bold leading-tight text-text sm:text-4xl lg:text-5xl">
+              Tìm điểm dừng chân cho kỳ nghỉ của bạn
             </h1>
-            <p className="max-w-xl text-sm leading-relaxed text-ash sm:text-base">
-              Chọn điểm đến, ngày nhận và trả phòng để xem danh sách khách sạn đang mở đón khách cùng mức giá minh bạch từng đêm.
+            <p className="max-w-xl text-sm leading-relaxed text-muted sm:text-base">
+              Nhập thành phố, chọn ngày nhận – trả phòng và số khách để xem ngay các khách sạn còn phòng trống.
             </p>
           </div>
           <div className="lg:col-span-5">
-            <CityArt city={city || 'Hà Nội'} hotelId={3} variant="arch" className="mx-auto h-48 w-full max-w-sm sm:h-56" />
+            <CityArt city={city || 'Đà Nẵng'} hotelId={3} className="mx-auto h-48 w-full max-w-sm shadow-soft sm:h-52" />
           </div>
         </div>
 
-        {/* Thanh tìm kiếm nằm ngang chồng lên mép dưới hero */}
-        <Card className="relative z-10 mx-auto -mt-10 max-w-5xl border-ink/25 bg-ivory p-5 sm:p-6">
+        {/* Thanh tìm kiếm lớn nổi bật nhất */}
+        <Card className="relative z-10 mx-auto -mt-12 max-w-5xl border-primary/15 p-5 shadow-soft-lg sm:p-6">
           <form onSubmit={handleSearch} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-12" noValidate>
             <div className="lg:col-span-4">
               <Input
@@ -172,20 +167,18 @@ export default function SearchPage() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-3 sm:col-span-2 lg:col-span-12">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-primary/10 pt-3 sm:col-span-2 lg:col-span-12">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ash">
-                  Gợi ý nhanh:
-                </span>
+                <span className="text-xs font-semibold text-muted">Gợi ý nhanh:</span>
                 {QUICK_CITIES.map((c) => (
                   <button
                     key={c}
                     type="button"
                     onClick={() => setCity(c)}
-                    className={`rounded-[2px] border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer ${
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                       city === c
-                        ? 'border-lacquer bg-lacquer-soft text-lacquer-dark font-medium'
-                        : 'border-ink/20 bg-paper text-ink hover:border-ink/50'
+                        ? 'bg-accent text-text'
+                        : 'bg-primary-soft/70 text-text hover:bg-primary-soft'
                     }`}
                   >
                     {c}
@@ -195,7 +188,7 @@ export default function SearchPage() {
 
               <div className="flex w-full flex-wrap items-center justify-between gap-4 sm:w-auto sm:justify-end">
                 {validDates && (
-                  <span className="text-xs font-medium text-jade">
+                  <span className="rounded-full bg-success-soft px-3 py-1 text-xs font-semibold text-success">
                     {nightsCount} đêm · {Number(guests) || 0} khách
                   </span>
                 )}
@@ -212,143 +205,71 @@ export default function SearchPage() {
         <ErrorState error={error} onRetry={hotels === null && validDates ? handleRetry : undefined} />
       )}
 
-      {/* Trạng thái đang tải: Skeleton */}
       {loading && (
-        <div className="space-y-6" aria-busy="true" aria-label="Đang tìm khách sạn">
-          <SkeletonCard featured />
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Đang tìm khách sạn">
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
         </div>
       )}
 
-      {/* Không tìm thấy */}
       {!loading && hotels !== null && hotels.length === 0 && (
         <EmptyState
           city={city}
-          title="Chưa tìm thấy khách sạn phù hợp"
-          description="Hãy thử đổi tên thành phố hoặc chọn một khoảng ngày lưu trú khác."
+          title="Không tìm thấy khách sạn phù hợp"
+          description="Hãy thử đổi thành phố khác hoặc chọn một khoảng ngày lưu trú khác."
         />
       )}
 
-      {/* Kết quả kiểu bài tạp chí: thẻ đầu lớn, các thẻ sau so le */}
+      {/* Lưới thẻ đều, giá rõ ràng */}
       {!loading && hotels !== null && hotels.length > 0 && (
-        <section className="space-y-8">
-          <div className="flex items-baseline justify-between border-b border-ink/15 pb-3">
-            <h2 className="font-serif text-2xl font-semibold text-ink">
-              Điểm dừng chân gợi ý
-            </h2>
-            <span className="text-xs font-medium uppercase tracking-[0.14em] text-ash">
-              {hotels.length} khách sạn phù hợp
+        <section className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-2xl font-bold text-text">Khách sạn phù hợp</h2>
+            <span className="rounded-full bg-primary-soft px-3.5 py-1 text-xs font-semibold text-primary">
+              {hotels.length} kết quả
             </span>
           </div>
 
-          {/* Thẻ đầu tiên nổi bật */}
-          {(() => {
-            const first = hotels[0];
-            return (
-              <Card className="grid grid-cols-1 gap-6 p-5 sm:p-7 md:grid-cols-12">
-                <div className="md:col-span-5">
-                  <CityArt
-                    city={first.city}
-                    hotelId={first.id}
-                    variant="arch"
-                    className="h-60 w-full md:h-full md:min-h-[260px]"
-                  />
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {hotels.map((h) => (
+              <Card key={h.id} hover className="flex flex-col overflow-hidden p-5">
+                <CityArt city={h.city} hotelId={h.id} className="h-44 w-full" />
+
+                <div className="mt-4 flex-1">
+                  <span className="inline-block rounded-full bg-accent-soft px-2.5 py-0.5 text-xs font-semibold text-text">
+                    {h.city}
+                  </span>
+                  <h3 className="mt-2 text-lg font-bold text-text">{h.name}</h3>
+                  <p className="mt-1 text-sm text-muted">{h.address}</p>
+                  {h.description && (
+                    <p className="mt-2 line-clamp-2 text-sm text-muted">{h.description}</p>
+                  )}
                 </div>
-                <div className="flex flex-col justify-between md:col-span-7">
+
+                <div className="mt-5 flex items-center justify-between gap-3 border-t border-primary/10 pt-4">
                   <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
-                        {first.city}
-                      </span>
-                      <span className="font-serif text-3xl font-semibold text-brass/70">01</span>
-                    </div>
-                    <h3 className="mt-2 font-serif text-2xl font-semibold text-ink sm:text-3xl">
-                      {first.name}
-                    </h3>
-                    <p className="mt-1.5 text-sm text-ash">{first.address}</p>
-                    {first.description && (
-                      <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-ink/85">
-                        {first.description}
-                      </p>
-                    )}
+                    <span className="block text-xs text-muted">Giá từ</span>
+                    <span className="text-lg font-bold text-primary">
+                      {formatVND(h.fromPrice)}
+                    </span>
+                    <span className="text-xs text-muted">/đêm</span>
                   </div>
-                  <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-ink/15 pt-4">
-                    <div>
-                      <span className="block text-[11px] uppercase tracking-[0.14em] text-ash">
-                        Giá từ
-                      </span>
-                      <span className="font-serif text-xl font-semibold text-lacquer">
-                        {formatVND(first.fromPrice)}
-                      </span>
-                      <span className="text-xs text-ash"> /đêm</span>
-                    </div>
-                    <Button variant="primary" to={`/hotels/${first.id}${detailQuery()}`}>
-                      Xem phòng
-                    </Button>
-                  </div>
+                  <Button variant="primary" to={`/hotels/${h.id}${detailQuery()}`}>
+                    Xem phòng
+                  </Button>
                 </div>
               </Card>
-            );
-          })()}
-
-          {/* Các thẻ tiếp theo so le */}
-          {hotels.length > 1 && (
-            <div className="grid grid-cols-1 items-start gap-6 md:grid-cols-2">
-              {hotels.slice(1).map((h, idx) => {
-                const num = String(idx + 2).padStart(2, '0');
-                const staggerClass = idx % 2 === 1 ? 'md:mt-8' : '';
-                return (
-                  <Card key={h.id} className={`flex flex-col p-5 sm:p-6 ${staggerClass}`}>
-                    <CityArt
-                      city={h.city}
-                      hotelId={h.id}
-                      variant="card"
-                      className="h-44 w-full"
-                    />
-                    <div className="mt-4 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-jade">
-                        {h.city}
-                      </span>
-                      <span className="font-serif text-xl font-semibold text-brass/70">{num}</span>
-                    </div>
-                    <h3 className="mt-1.5 font-serif text-xl font-semibold text-ink">
-                      {h.name}
-                    </h3>
-                    <p className="mt-1 text-sm text-ash">{h.address}</p>
-                    {h.description && (
-                      <p className="mt-3 line-clamp-2 text-sm leading-relaxed text-ink/85">
-                        {h.description}
-                      </p>
-                    )}
-                    <div className="mt-5 flex items-center justify-between gap-3 border-t border-ink/15 pt-4">
-                      <div>
-                        <span className="text-xs text-ash">Giá từ </span>
-                        <span className="font-serif text-lg font-semibold text-lacquer">
-                          {formatVND(h.fromPrice)}
-                        </span>
-                        <span className="text-xs text-ash">/đêm</span>
-                      </div>
-                      <Button variant="secondary" to={`/hotels/${h.id}${detailQuery()}`}>
-                        Xem phòng
-                      </Button>
-                    </div>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
+            ))}
+          </div>
         </section>
       )}
 
-      {/* Trạng thái ban đầu chưa tìm */}
       {!loading && hotels === null && !error && (
         <EmptyState
           city="Đà Nẵng"
-          title="Sẵn sàng cho kỳ nghỉ tiếp theo"
-          description="Nhập thành phố, chọn ngày nhận – trả phòng và bấm “Tìm khách sạn” để xem các điểm dừng chân đang mở đón khách."
+          title="Sẵn sàng cho chuyến đi mới"
+          description="Chọn ngày nhận, ngày trả phòng và bấm “Tìm khách sạn” để xem các lựa chọn đang mở đón khách."
         />
       )}
     </div>

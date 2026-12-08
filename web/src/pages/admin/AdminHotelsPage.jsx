@@ -3,6 +3,7 @@ import { api } from '../../api.js';
 import {
   Alert,
   Button,
+  Card,
   EmptyState,
   ErrorState,
   Modal,
@@ -20,7 +21,6 @@ const STATUS_FILTERS = [
   ['', 'Tất cả'],
 ];
 
-// Trang duyệt khách sạn cho ADMIN: tiết chế, ưu tiên mật độ thông tin và thao tác nhanh.
 export default function AdminHotelsPage() {
   const [statusFilter, setStatusFilter] = useState('PENDING');
   const [hotels, setHotels] = useState(null);
@@ -90,23 +90,21 @@ export default function AdminHotelsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/15 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
-            Quản trị hệ thống
-          </p>
-          <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Duyệt khách sạn</h1>
+          <h1 className="text-2xl font-bold text-text">Duyệt khách sạn</h1>
+          <p className="mt-1 text-sm text-muted">Xem xét và phê duyệt các hồ sơ khách sạn do đối tác đăng ký.</p>
         </div>
 
         <div className="flex items-center gap-2">
-          <label htmlFor="hFilter" className="text-xs font-semibold uppercase tracking-wider text-ash">
+          <label htmlFor="hFilter" className="text-xs font-semibold text-muted">
             Lọc theo:
           </label>
           <select
             id="hFilter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink"
+            className="rounded-input border border-primary/20 bg-surface px-3.5 py-2 text-sm text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           >
             {STATUS_FILTERS.map(([value, label]) => (
               <option key={value} value={value}>{label}</option>
@@ -128,71 +126,73 @@ export default function AdminHotelsPage() {
       )}
 
       {!loading && hotels && hotels.length > 0 && (
-        <div className="divide-y divide-ink/15 border border-ink/15 bg-ivory">
+        <div className="space-y-3">
           {hotels.map((h) => {
             const canApprove = h.status === 'PENDING' || h.status === 'SUSPENDED';
             const canReject = h.status === 'PENDING';
             const canSuspend = h.status === 'APPROVED';
 
             return (
-              <div key={h.id} className="flex flex-wrap items-start justify-between gap-4 p-5">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="font-mono text-xs text-ash">#{h.id}</span>
-                    <h2 className="font-serif text-lg font-semibold text-ink">{h.name}</h2>
-                    <StatusBadge value={h.status} />
-                  </div>
-                  <p className="mt-1 text-sm text-ash">
-                    {h.city} · {h.address}
-                  </p>
-                  {h.description && <p className="mt-2 text-sm text-ink/85">{h.description}</p>}
-                  <p className="mt-2 text-xs text-ash">
-                    Chủ sở hữu: #{h.ownerId} · Tạo lúc {formatDateTime(h.createdAt)}
-                  </p>
-
-                  {h.status === 'REJECTED' && h.rejectReason && (
-                    <div className="mt-3 border border-lacquer/35 bg-lacquer-soft p-3 text-sm text-lacquer-dark">
-                      <span className="font-semibold">Lý do từ chối:</span> {h.rejectReason}
+              <Card key={h.id} className="p-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono text-xs font-bold text-muted">#{h.id}</span>
+                      <h2 className="text-lg font-bold text-text">{h.name}</h2>
+                      <StatusBadge value={h.status} />
                     </div>
-                  )}
-                </div>
+                    <p className="mt-1 text-sm text-muted">
+                      {h.city} · {h.address}
+                    </p>
+                    {h.description && <p className="mt-2 text-sm text-text/85">{h.description}</p>}
+                    <p className="mt-2 text-xs text-muted">
+                      Chủ sở hữu: #{h.ownerId} · Tạo lúc {formatDateTime(h.createdAt)}
+                    </p>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {canApprove && (
-                    <Button
-                      onClick={() => handleStatusChange(h, 'APPROVED')}
-                      disabled={acting}
-                      className="!border-jade !bg-jade !px-3.5 !py-1.5 !text-xs hover:!bg-jade-dark"
-                    >
-                      {h.status === 'SUSPENDED' ? 'Mở khoá' : 'Duyệt'}
-                    </Button>
-                  )}
-                  {canReject && (
-                    <Button
-                      variant="danger"
-                      className="!px-3.5 !py-1.5 !text-xs"
-                      onClick={() => {
-                        setRejectTarget(h);
-                        setRejectReason('');
-                        setRejectError('');
-                      }}
-                      disabled={acting}
-                    >
-                      Từ chối
-                    </Button>
-                  )}
-                  {canSuspend && (
-                    <Button
-                      variant="secondary"
-                      className="!px-3.5 !py-1.5 !text-xs"
-                      onClick={() => handleStatusChange(h, 'SUSPENDED')}
-                      disabled={acting}
-                    >
-                      Khoá
-                    </Button>
-                  )}
+                    {h.status === 'REJECTED' && h.rejectReason && (
+                      <div className="mt-3 rounded-input border border-danger/25 bg-danger-soft p-3 text-sm text-danger-dark">
+                        <span className="font-semibold">Lý do từ chối:</span> {h.rejectReason}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canApprove && (
+                      <Button
+                        onClick={() => handleStatusChange(h, 'APPROVED')}
+                        disabled={acting}
+                        className="!bg-success !px-4 !py-1.5 !text-xs hover:!bg-success/90"
+                      >
+                        {h.status === 'SUSPENDED' ? 'Mở khoá' : 'Duyệt'}
+                      </Button>
+                    )}
+                    {canReject && (
+                      <Button
+                        variant="danger"
+                        className="!px-4 !py-1.5 !text-xs"
+                        onClick={() => {
+                          setRejectTarget(h);
+                          setRejectReason('');
+                          setRejectError('');
+                        }}
+                        disabled={acting}
+                      >
+                        Từ chối
+                      </Button>
+                    )}
+                    {canSuspend && (
+                      <Button
+                        variant="secondary"
+                        className="!px-4 !py-1.5 !text-xs"
+                        onClick={() => handleStatusChange(h, 'SUSPENDED')}
+                        disabled={acting}
+                      >
+                        Khoá
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </Card>
             );
           })}
         </div>
@@ -205,14 +205,11 @@ export default function AdminHotelsPage() {
       >
         <form onSubmit={submitReject} className="space-y-4" noValidate>
           {rejectError && <Alert kind="error">{rejectError}</Alert>}
-          <p className="text-sm text-ash">
-            Nêu rõ lý do từ chối khách sạn <strong className="text-ink">“{rejectTarget?.name}”</strong> để đối tác biết và khắc phục:
+          <p className="text-sm text-muted">
+            Nêu rõ lý do từ chối khách sạn <strong className="text-text">“{rejectTarget?.name}”</strong> để đối tác biết và khắc phục:
           </p>
           <div>
-            <label
-              htmlFor="rReason"
-              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
-            >
+            <label htmlFor="rReason" className="mb-1.5 block text-xs font-semibold text-muted">
               Lý do từ chối *
             </label>
             <textarea
@@ -223,7 +220,7 @@ export default function AdminHotelsPage() {
               placeholder="VD: Thiếu giấy phép kinh doanh / Địa chỉ không hợp lệ..."
               maxLength={500}
               required
-              className="block w-full rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink focus:ring-1 focus:ring-ink"
+              className="block w-full rounded-input border border-primary/20 bg-surface px-3.5 py-2.5 text-sm text-text outline-none focus:border-danger focus:ring-2 focus:ring-danger/20"
             />
           </div>
 

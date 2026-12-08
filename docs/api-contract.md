@@ -170,10 +170,10 @@ Query (tuỳ chọn): `city` (khớp không phân biệt hoa thường, không d
 Lỗi: `400 VALIDATION_ERROR`, `422 INVALID_DATES`.
 
 ### GET /hotels/{id} — công khai
-200: Hotel. `404 NOT_FOUND` nếu không tồn tại hoặc không `APPROVED`.
+200: Hotel. `404 NOT_FOUND` nếu không tồn tại hoặc không `APPROVED` (riêng `PARTNER` là chủ sở hữu được xem dù khách sạn chưa `APPROVED`).
 
 ### GET /hotels/{id}/room-types — công khai
-Query tuỳ chọn: `checkIn`, `checkOut` (để có `available`). 200: `{"items": [RoomType]}`. Lỗi: `404`, `422 INVALID_DATES`.
+Query tuỳ chọn: `checkIn`, `checkOut` (để có `available`). 200: `{"items": [RoomType]}`. Lỗi: `404` nếu không tồn tại hoặc không `APPROVED` (riêng `PARTNER` là chủ sở hữu được xem dù khách sạn chưa `APPROVED`), `422 INVALID_DATES`.
 
 ### POST /partner/hotels — PARTNER
 Request: `{"name": "...", "city": "...", "address": "...", "description": "..."}`

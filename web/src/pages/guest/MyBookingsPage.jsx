@@ -3,6 +3,7 @@ import { api } from '../../api.js';
 import {
   Alert,
   Button,
+  Card,
   EmptyState,
   ErrorState,
   Modal,
@@ -25,8 +26,6 @@ function holdStillValid(b) {
   return b.holdExpiresAt && new Date(b.holdExpiresAt).getTime() > Date.now();
 }
 
-// Lịch sử booking của GUEST: lọc theo trạng thái dạng tab cuộn ngang,
-// mỗi booking là một cuống vé, hộp thoại huỷ dùng Modal chung.
 export default function MyBookingsPage() {
   const [filter, setFilter] = useState('');
   const [bookings, setBookings] = useState(null);
@@ -72,19 +71,17 @@ export default function MyBookingsPage() {
   }
 
   return (
-    <div className="animate-editorial-in space-y-6">
+    <div className="animate-fade-in space-y-6">
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
-          Hành trình của tôi
-        </p>
-        <h1 className="mt-1 font-serif text-3xl font-semibold text-ink">Booking của tôi</h1>
+        <h1 className="text-2xl font-bold text-text sm:text-3xl">Booking của tôi</h1>
+        <p className="mt-1 text-sm text-muted">Theo dõi các đơn đặt phòng, tiếp tục thanh toán hoặc huỷ theo chính sách.</p>
       </div>
 
-      {/* Lọc trạng thái dạng tab cuộn ngang */}
+      {/* Tab lọc cuộn ngang */}
       <div
         role="tablist"
         aria-label="Lọc theo trạng thái booking"
-        className="flex gap-1 overflow-x-auto border-b border-ink/15 pb-px"
+        className="flex gap-2 overflow-x-auto pb-1"
       >
         {STATUS_OPTIONS.map(([value, label]) => {
           const active = filter === value;
@@ -95,10 +92,10 @@ export default function MyBookingsPage() {
               role="tab"
               aria-selected={active}
               onClick={() => setFilter(value)}
-              className={`shrink-0 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer ${
+              className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 active
-                  ? 'border-lacquer text-ink'
-                  : 'border-transparent text-ash hover:text-ink'
+                  ? 'bg-primary text-white shadow-soft'
+                  : 'border border-primary/15 bg-surface text-muted hover:bg-primary-soft/60 hover:text-text'
               }`}
             >
               {label}
@@ -131,56 +128,37 @@ export default function MyBookingsPage() {
           {bookings.map((b) => {
             const canContinue = ['HOLD', 'OTP_SENT'].includes(b.status) && holdStillValid(b);
             return (
-              <article
-                key={b.id}
-                className="flex flex-col border border-ink/20 bg-ivory md:flex-row"
-              >
-                {/* Phần thông tin chính của cuống vé */}
-                <div className="flex-1 p-5 sm:p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-xs uppercase tracking-wider text-ash">
-                      Mã vé #{b.id}
-                    </span>
+              <Card key={b.id} className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center sm:p-6">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-mono text-xs font-bold text-muted">#{b.id}</span>
                     <StatusBadge value={b.status} />
                   </div>
-                  <h2 className="mt-2 font-serif text-xl font-semibold text-ink">
-                    {b.hotelName}
-                  </h2>
-                  <p className="mt-1 text-sm text-ink/85">
+                  <h2 className="text-lg font-bold text-text">{b.hotelName}</h2>
+                  <p className="text-sm text-text/85">
                     {b.roomTypeName} · {b.guests} khách · {b.guestName}
                   </p>
-                  <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-ash">
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
                     <span>
-                      Lưu trú: <strong className="font-medium text-ink">{formatDate(b.checkIn)} → {formatDate(b.checkOut)}</strong> ({b.nights} đêm)
+                      {formatDate(b.checkIn)} → {formatDate(b.checkOut)} ({b.nights} đêm)
                     </span>
                     <span>Đặt lúc {formatDateTime(b.createdAt)}</span>
                   </div>
                 </div>
 
-                {/* Đường răng cưa ngăn cuống vé */}
-                <div className="border-t border-dashed border-ink/25 md:border-l md:border-t-0" />
-
-                {/* Phần tổng tiền & thao tác */}
-                <div className="flex flex-row items-center justify-between gap-4 bg-paper/45 p-5 sm:p-6 md:w-64 md:flex-col md:items-end md:justify-center">
-                  <div className="md:text-right">
-                    <span className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-ash">
-                      Tổng tiền
-                    </span>
-                    <span className="font-serif text-xl font-semibold text-lacquer">
-                      {formatVND(b.totalAmount)}
-                    </span>
-                  </div>
+                <div className="flex flex-row items-center justify-between gap-4 border-t border-primary/10 pt-4 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
+                  <span className="text-xl font-bold text-primary">{formatVND(b.totalAmount)}</span>
 
                   <div className="flex flex-wrap gap-2">
                     {canContinue && (
-                      <Button variant="primary" to={`/bookings/${b.id}/pay`} className="!px-3.5 !py-2 !text-xs">
+                      <Button variant="primary" to={`/bookings/${b.id}/pay`} className="!px-4 !py-2 !text-xs">
                         Tiếp tục thanh toán
                       </Button>
                     )}
                     {b.status === 'CONFIRMED' && (
                       <Button
-                        variant="secondary"
-                        className="!border-lacquer/40 !px-3.5 !py-2 !text-xs !text-lacquer-dark hover:!bg-lacquer-soft"
+                        variant="danger"
+                        className="!px-4 !py-2 !text-xs"
                         onClick={() => {
                           setCancelTarget(b);
                           setCancelError('');
@@ -191,13 +169,12 @@ export default function MyBookingsPage() {
                     )}
                   </div>
                 </div>
-              </article>
+              </Card>
             );
           })}
         </div>
       )}
 
-      {/* Hộp thoại huỷ dùng chung Modal (Escape + giữ focus) */}
       <Modal
         isOpen={Boolean(cancelTarget)}
         onClose={() => !cancelling && setCancelTarget(null)}
@@ -205,8 +182,8 @@ export default function MyBookingsPage() {
       >
         {cancelTarget && (
           <div className="space-y-4">
-            <p className="text-sm text-ash">
-              <strong className="font-medium text-ink">{cancelTarget.hotelName}</strong> ·{' '}
+            <p className="text-sm text-muted">
+              <strong className="font-semibold text-text">{cancelTarget.hotelName}</strong> ·{' '}
               {formatDate(cancelTarget.checkIn)} → {formatDate(cancelTarget.checkOut)}
             </p>
 
@@ -217,19 +194,19 @@ export default function MyBookingsPage() {
                   Đã quá mốc 14:00 ngày nhận phòng ({formatDate(cancelTarget.checkIn)}), không thể huỷ theo chính sách.
                 </Alert>
               ) : (
-                <div className="border border-jade/30 bg-jade-soft p-4 text-sm text-jade-dark">
-                  <p className="font-semibold">Chính sách hoàn tiền:</p>
-                  <ul className="mt-1.5 list-inside list-disc space-y-1">
+                <div className="rounded-input border border-primary/20 bg-primary-soft/60 p-4 text-sm text-text">
+                  <p className="font-bold">Chính sách hoàn tiền:</p>
+                  <ul className="mt-1.5 list-inside list-disc space-y-1 text-muted">
                     <li>
-                      Còn ≥ 48 giờ đến 14:00 ngày nhận phòng: hoàn <b>100%</b>.
+                      Còn ≥ 48 giờ đến 14:00 ngày nhận phòng: hoàn <b className="text-text">100%</b>.
                     </li>
                     <li>
-                      Ít hơn 48 giờ: hoàn <b>50%</b>.
+                      Ít hơn 48 giờ: hoàn <b className="text-text">50%</b>.
                     </li>
                   </ul>
-                  <p className="mt-3 border-t border-jade/20 pt-2.5">
+                  <p className="mt-3 border-t border-primary/15 pt-2.5">
                     Đơn này còn <b>{Math.floor(r.hoursLeft)} giờ</b> đến mốc → dự kiến hoàn{' '}
-                    <b>
+                    <b className="text-success">
                       {r.percent}% = {formatVND(r.amount)}
                     </b>
                     .

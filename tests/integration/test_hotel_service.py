@@ -507,6 +507,51 @@ def run_tests():
     status, data, _ = http_request(HOTEL_URL, "GET", "/internal/hotels/9999", headers=internal_headers)
     check("Nonexistent internal hotel returns 404", status == 404, f"status={status}")
 
+    # 24.9. PARTNER chủ sở hữu xem khách sạn PENDING và REJECTED của mình qua Gateway (200),
+    # còn partner khác, GUEST và người chưa đăng nhập nhận 404
+    print("\n24.9. Phân quyền xem GET /api/hotels/{id} và /room-types với khách sạn chưa APPROVED")
+    status, gw_pending, _ = http_request(
+        GATEWAY_URL,
+        "POST",
+        "/api/partner/hotels",
+        {"name": "Khách sạn Pending Owner View", "city": "Đà Nẵng", "address": "10 Bạch Đằng"},
+        headers={"Authorization": f"Bearer {token_partner1}"},
+    )
+    check("Tạo khách sạn PENDING qua Gateway trả 201", status == 201, f"status={status}")
+    gw_pending_id = gw_pending.get("id")
+    gw_rejected_id = pending_hotel.get("id")  # Đã bị từ chối ở bước 24.6a, chủ sở hữu là partner1 (id=2)
+
+    for label, hid in [("PENDING", gw_pending_id), ("REJECTED", gw_rejected_id)]:
+        st_h, d_h, _ = http_request(
+            GATEWAY_URL, "GET", f"/api/hotels/{hid}", headers={"Authorization": f"Bearer {token_partner1}"}
+        )
+        check(
+            f"Chủ sở hữu xem GET /api/hotels/{hid} ({label}) trả 200 và không lộ ownerId",
+            st_h == 200 and isinstance(d_h, dict) and "ownerId" not in d_h,
+            f"status={st_h}, data={d_h}",
+        )
+        st_rt, d_rt, _ = http_request(
+            GATEWAY_URL, "GET", f"/api/hotels/{hid}/room-types", headers={"Authorization": f"Bearer {token_partner1}"}
+        )
+        check(
+            f"Chủ sở hữu xem GET /api/hotels/{hid}/room-types ({label}) trả 200",
+            st_rt == 200 and isinstance(d_rt, dict) and "items" in d_rt,
+            f"status={st_rt}, data={d_rt}",
+        )
+
+        for who, hdrs in [
+            ("partner khác", {"Authorization": f"Bearer {token_partner2}"}),
+            ("GUEST", {"Authorization": f"Bearer {token_guest}"}),
+            ("người chưa đăng nhập", {}),
+        ]:
+            s1, _, _ = http_request(GATEWAY_URL, "GET", f"/api/hotels/{hid}", headers=hdrs)
+            s2, _, _ = http_request(GATEWAY_URL, "GET", f"/api/hotels/{hid}/room-types", headers=hdrs)
+            check(
+                f"{who} xem khách sạn {label} trả 404 ở cả 2 API",
+                s1 == 404 and s2 == 404,
+                f"s1={s1}, s2={s2}",
+            )
+
     print("\n" + "=" * 70)
     print(f"KẾT QUẢ KIỂM THỬ TÍCH HỢP: {PASSED} PASSED, {FAILED} FAILED")
     print("=" * 70)

@@ -1,4 +1,4 @@
-// Tranh minh hoạ nguyên bản phong cách in mộc Đông Dương (ít màu).
+// Tranh minh hoạ SVG kiểu phẳng, nhiều màu tươi sáng.
 // Chọn tranh theo thành phố và biến thể nhẹ theo hotelId để các thẻ không giống hệt nhau.
 
 function normalizeCity(city) {
@@ -18,151 +18,123 @@ function detectCityTheme(city) {
   if (norm.includes('ho chi minh') || norm.includes('sai gon') || norm === 'hcm' || norm === 'tphcm') {
     return 'hcm';
   }
-  return 'geometric';
+  return 'generic';
 }
 
-export default function CityArt({ city = '', hotelId = 0, variant = 'card', className = '' }) {
+export default function CityArt({ city = '', hotelId = 0, className = '' }) {
   const theme = detectCityTheme(city);
   const seed = Math.abs(Number(hotelId) || 0);
-  const swapAccent = seed % 2 === 1;
-  const sunOffset = (seed % 3) * 18 - 18; // -18, 0, +18
-  const primaryAccent = swapAccent ? '#1F4D45' : '#9B2C1F';
-  const secondaryAccent = swapAccent ? '#9B2C1F' : '#1F4D45';
-
-  const frameClass =
-    variant === 'arch'
-      ? 'rounded-t-[999px] rounded-b-[2px] border border-ink/15'
-      : 'rounded-[2px] border border-ink/15';
+  const sunShift = (seed % 3) * 20 - 20;
+  const altColor = seed % 2 === 1;
 
   return (
     <div
-      className={`relative overflow-hidden bg-paper ${frameClass} ${className}`}
+      className={`relative overflow-hidden rounded-card bg-primary-soft ${className}`}
       aria-hidden="true"
     >
       <svg
-        viewBox="0 0 400 260"
+        viewBox="0 0 400 240"
         className="h-full w-full object-cover"
         preserveAspectRatio="xMidYMid slice"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
       >
-        {/* Nền giấy dó + khung viền in mộc */}
-        <rect width="400" height="260" fill="#F5F0E6" />
-        <rect x="10" y="10" width="380" height="240" stroke="#A8813C" strokeWidth="0.75" strokeOpacity="0.55" />
+        <defs>
+          <linearGradient id={`sky-${seed}-${theme}`} x1="0" y1="0" x2="400" y2="240" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#E0F2FE" />
+            <stop offset="100%" stopColor="#CCFBF1" />
+          </linearGradient>
+        </defs>
+
+        <rect width="400" height="240" fill={`url(#sky-${seed}-${theme})`} />
+
+        {/* Mây trắng bồng bềnh */}
+        <g fill="#FFFFFF" fillOpacity="0.9">
+          <rect x={44 + (seed % 2) * 14} y="34" width="64" height="20" rx="10" />
+          <circle cx={64 + (seed % 2) * 14} cy="34" r="13" />
+          <circle cx={86 + (seed % 2) * 14} cy="36" r="10" />
+          <rect x={260 - (seed % 2) * 16} y="52" width="54" height="16" rx="8" />
+          <circle cx={280 - (seed % 2) * 16} cy="52" r="10" />
+        </g>
 
         {theme === 'danang' && (
           <g>
-            {/* Mặt trời / trăng trên biển */}
-            <circle cx={290 + sunOffset} cy="72" r="26" fill={primaryAccent} fillOpacity="0.88" />
-            <circle cx={290 + sunOffset} cy="72" r="34" stroke="#A8813C" strokeWidth="0.8" strokeDasharray="3 3" />
+            {/* Mặt trời vàng nắng */}
+            <circle cx={310 + sunShift} cy="62" r="24" fill="#FFC94A" />
+            <circle cx={310 + sunShift} cy="62" r="32" fill="#FFC94A" fillOpacity="0.25" />
 
-            {/* Dãy núi Ngũ Hành / bán đảo Sơn Trà */}
-            <path
-              d="M10 170 L82 104 L144 148 L215 92 L288 154 L390 126 L390 175 L10 175 Z"
-              fill={secondaryAccent}
-              fillOpacity="0.18"
-              stroke="#1F1D1A"
-              strokeWidth="1.2"
-            />
-            <path
-              d="M65 170 L132 122 L195 162 L262 118 L345 170"
-              stroke="#1F1D1A"
-              strokeWidth="1"
-              strokeOpacity="0.7"
-            />
+            {/* Núi ven biển */}
+            <path d="M0 164 L76 102 L148 148 L224 94 L306 150 L400 116 L400 170 L0 170 Z" fill={altColor ? '#0EA5E9' : '#14B8A6'} fillOpacity="0.35" />
+            <path d="M52 164 L132 114 L204 164 Z" fill="#0369A1" fillOpacity="0.28" />
 
-            {/* Sóng biển khắc nét */}
-            <path d="M10 188 Q 55 176, 100 188 T 190 188 T 280 188 T 390 188" stroke="#1F1D1A" strokeWidth="1.2" />
-            <path d="M10 206 Q 60 194, 110 206 T 210 206 T 310 206 T 390 206" stroke={secondaryAccent} strokeWidth="1.2" />
-            <path d="M10 224 Q 50 214, 95 224 T 185 224 T 275 224 T 390 224" stroke="#1F1D1A" strokeWidth="1" strokeOpacity="0.65" />
+            {/* Biển xanh và sóng */}
+            <rect x="0" y="162" width="400" height="78" fill="#0369A1" />
+            <path d="M0 182 Q 45 172, 90 182 T 180 182 T 270 182 T 360 182 T 420 182" stroke="#7DD3FC" strokeWidth="3" strokeLinecap="round" />
+            <path d="M0 204 Q 50 194, 100 204 T 200 204 T 300 204 T 400 204" stroke="#E0F2FE" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.7" />
 
-            {/* Cánh thuyền nhỏ */}
-            <path d={seed % 2 === 0 ? 'M118 176 L128 156 L136 176 Z' : 'M236 178 L246 158 L254 178 Z'} fill={primaryAccent} />
+            {/* Cánh buồm cam san hô */}
+            <path d={seed % 2 === 0 ? 'M118 164 L132 132 L146 164 Z' : 'M246 164 L260 132 L274 164 Z'} fill="#FF7A59" />
           </g>
         )}
 
         {theme === 'hanoi' && (
           <g>
-            {/* Vầng dương phố cổ */}
-            <circle cx={112 + sunOffset} cy="74" r="24" fill={primaryAccent} fillOpacity="0.85" />
-            <path d="M40 86 Q 90 74, 145 84" stroke="#A8813C" strokeWidth="0.9" />
+            <circle cx={102 + sunShift} cy="58" r="22" fill="#FFC94A" />
 
-            {/* Tán cây cổ thụ */}
-            <circle cx="310" cy="112" r="42" fill={secondaryAccent} fillOpacity="0.2" stroke="#1F1D1A" strokeWidth="1.1" />
-            <circle cx="342" cy="126" r="28" fill={secondaryAccent} fillOpacity="0.18" stroke="#1F1D1A" strokeWidth="1" />
-            <path d="M312 150 L312 216 M312 172 L292 154 M312 164 L334 148" stroke="#1F1D1A" strokeWidth="1.4" />
+            {/* Cây xanh tán tròn */}
+            <circle cx="316" cy="126" r="38" fill="#047857" fillOpacity="0.85" />
+            <circle cx="348" cy="140" r="26" fill="#10B981" fillOpacity="0.85" />
+            <rect x="314" y="156" width="8" height="46" rx="4" fill="#12263A" fillOpacity="0.7" />
 
-            {/* Mái ngói phố cổ nhấp nhô */}
-            <path
-              d="M24 216 L24 156 L76 128 L128 156 L128 216 Z"
-              fill="#FCFAF5"
-              stroke="#1F1D1A"
-              strokeWidth="1.3"
-            />
-            <path d="M18 158 L76 124 L134 158" stroke={primaryAccent} strokeWidth="2.2" />
-            <path
-              d="M116 216 L116 144 L178 114 L240 144 L240 216 Z"
-              fill="#FCFAF5"
-              stroke="#1F1D1A"
-              strokeWidth="1.3"
-            />
-            <path d="M110 146 L178 110 L246 146" stroke="#1F1D1A" strokeWidth="2" />
-            <rect x="166" y="168" width="24" height="48" stroke="#1F1D1A" strokeWidth="1.1" fill={secondaryAccent} fillOpacity="0.15" />
-            <rect x="64" y="176" width="20" height="40" stroke="#1F1D1A" strokeWidth="1.1" />
-            <line x1="10" y1="216" x2="390" y2="216" stroke="#1F1D1A" strokeWidth="1.2" />
+            {/* Phố mái ngói */}
+            <rect x="34" y="144" width="88" height="62" rx="4" fill="#FFFFFF" />
+            <path d="M26 146 L78 112 L130 146 Z" fill="#FF7A59" />
+            <rect x="66" y="168" width="24" height="38" rx="3" fill="#E0F2FE" />
+
+            <rect x="132" y="128" width="106" height="78" rx="4" fill="#FEF3C7" />
+            <path d="M124 130 L185 94 L246 130 Z" fill={altColor ? '#0369A1' : '#FF7A59'} />
+            <rect x="152" y="148" width="24" height="24" rx="4" fill="#0369A1" fillOpacity="0.8" />
+            <rect x="192" y="148" width="24" height="24" rx="4" fill="#0369A1" fillOpacity="0.8" />
+            <rect x="172" y="180" width="26" height="26" rx="3" fill="#12263A" fillOpacity="0.8" />
+
+            {/* Mặt đường / hồ */}
+            <rect x="0" y="204" width="400" height="36" fill="#0369A1" fillOpacity="0.18" />
           </g>
         )}
 
         {theme === 'hcm' && (
           <g>
-            {/* Vầng nắng phương Nam */}
-            <circle cx={305 + sunOffset} cy="66" r="22" fill={primaryAccent} fillOpacity="0.85" />
+            <circle cx={312 + sunShift} cy="56" r="22" fill="#FFC94A" />
 
-            {/* Đường chân trời đô thị */}
-            <rect x="44" y="118" width="38" height="72" fill="#FCFAF5" stroke="#1F1D1A" strokeWidth="1.2" />
-            <rect x="90" y="92" width="44" height="98" fill={secondaryAccent} fillOpacity="0.16" stroke="#1F1D1A" strokeWidth="1.2" />
-            <rect x="144" y="68" width="34" height="122" fill="#FCFAF5" stroke="#1F1D1A" strokeWidth="1.2" />
-            <line x1="161" y1="52" x2="161" y2="68" stroke={primaryAccent} strokeWidth="1.5" />
-            <rect x="188" y="106" width="48" height="84" fill="#FCFAF5" stroke="#1F1D1A" strokeWidth="1.2" />
-            <rect x="246" y="128" width="36" height="62" fill={secondaryAccent} fillOpacity="0.14" stroke="#1F1D1A" strokeWidth="1.2" />
-            <rect x="292" y="114" width="42" height="76" fill="#FCFAF5" stroke="#1F1D1A" strokeWidth="1.2" />
+            {/* Toà nhà hiện đại */}
+            <rect x="40" y="114" width="42" height="72" rx="6" fill="#FFFFFF" />
+            <rect x="92" y="84" width="48" height="102" rx="6" fill="#0EA5E9" fillOpacity="0.85" />
+            <rect x="150" y="58" width="40" height="128" rx="6" fill="#0369A1" />
+            <rect x="200" y="96" width="52" height="90" rx="6" fill={altColor ? '#FF7A59' : '#14B8A6'} fillOpacity="0.85" />
+            <rect x="262" y="118" width="44" height="68" rx="6" fill="#FFFFFF" />
+            <rect x="316" y="106" width="44" height="80" rx="6" fill="#0EA5E9" fillOpacity="0.55" />
 
-            {/* Cửa sổ nét mảnh */}
-            <line x1="102" y1="108" x2="122" y2="108" stroke="#1F1D1A" strokeWidth="0.9" />
-            <line x1="102" y1="122" x2="122" y2="122" stroke="#1F1D1A" strokeWidth="0.9" />
-            <line x1="154" y1="86" x2="168" y2="86" stroke="#1F1D1A" strokeWidth="0.9" />
-            <line x1="154" y1="100" x2="168" y2="100" stroke="#1F1D1A" strokeWidth="0.9" />
+            {/* Cửa sổ sáng */}
+            <rect x="104" y="100" width="24" height="6" rx="3" fill="#E0F2FE" />
+            <rect x="104" y="116" width="24" height="6" rx="3" fill="#E0F2FE" />
+            <rect x="160" y="76" width="20" height="6" rx="3" fill="#FFC94A" />
+            <rect x="160" y="92" width="20" height="6" rx="3" fill="#FFC94A" />
 
-            {/* Sông Sài Gòn */}
-            <line x1="10" y1="190" x2="390" y2="190" stroke="#1F1D1A" strokeWidth="1.2" />
-            <path d="M24 206 Q 110 198, 196 208 T 376 206" stroke={secondaryAccent} strokeWidth="1.2" />
-            <path d="M44 224 Q 140 216, 236 226 T 360 222" stroke="#1F1D1A" strokeWidth="1" strokeOpacity="0.65" />
+            {/* Dòng sông */}
+            <rect x="0" y="182" width="400" height="58" fill="#0369A1" />
+            <path d="M24 202 Q 110 192, 196 202 T 376 202" stroke="#BAE6FD" strokeWidth="3" strokeLinecap="round" />
           </g>
         )}
 
-        {theme === 'geometric' && (
+        {theme === 'generic' && (
           <g>
-            {/* Hoạ tiết hình học Đông Dương */}
-            <path
-              d="M120 230 L120 120 A80 80 0 0 1 280 120 L280 230"
-              stroke="#1F1D1A"
-              strokeWidth="1.3"
-              fill="#FCFAF5"
-            />
-            <path
-              d="M142 230 L142 124 A58 58 0 0 1 258 124 L258 230"
-              stroke={secondaryAccent}
-              strokeWidth="1"
-              fill={secondaryAccent}
-              fillOpacity="0.1"
-            />
-            <circle cx="200" cy={112 + (seed % 2) * 8} r="24" fill={primaryAccent} fillOpacity="0.86" />
-            <circle cx="200" cy={112 + (seed % 2) * 8} r="36" stroke="#A8813C" strokeWidth="0.9" strokeDasharray="4 3" />
-            <line x1="40" y1="130" x2="104" y2="130" stroke="#A8813C" strokeWidth="1" />
-            <line x1="296" y1="130" x2="360" y2="130" stroke="#A8813C" strokeWidth="1" />
-            <rect x="60" y="96" width="24" height="68" stroke="#1F1D1A" strokeWidth="0.9" strokeOpacity="0.4" />
-            <rect x="316" y="96" width="24" height="68" stroke="#1F1D1A" strokeWidth="0.9" strokeOpacity="0.4" />
-            <line x1="10" y1="230" x2="390" y2="230" stroke="#1F1D1A" strokeWidth="1.1" />
+            <circle cx={200 + sunShift} cy="72" r="26" fill="#FFC94A" />
+            <path d="M0 176 Q 100 132, 200 162 T 400 144 L400 240 L0 240 Z" fill="#14B8A6" fillOpacity="0.35" />
+            <path d="M0 194 Q 120 156, 240 184 T 400 172 L400 240 L0 240 Z" fill="#0369A1" fillOpacity="0.85" />
+            {/* Mái nghỉ dưỡng nhỏ */}
+            <rect x="156" y="136" width="88" height="44" rx="8" fill="#FFFFFF" />
+            <path d="M144 140 L200 104 L256 140 Z" fill={altColor ? '#FF7A59' : '#0369A1'} />
+            <rect x="188" y="152" width="24" height="28" rx="4" fill="#FFC94A" />
           </g>
         )}
       </svg>

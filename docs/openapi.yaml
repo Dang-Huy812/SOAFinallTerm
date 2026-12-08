@@ -213,7 +213,7 @@ paths:
       tags:
         - hotels
       summary: Xem thông tin chi tiết một khách sạn
-      description: Lấy thông tin chi tiết khách sạn theo ID. Chỉ trả về thông tin nếu khách sạn ở trạng thái APPROVED.
+      description: Lấy thông tin chi tiết khách sạn theo ID. Chỉ trả về thông tin nếu khách sạn ở trạng thái APPROVED, hoặc người gọi là PARTNER chủ sở hữu khách sạn đó. Mọi trường hợp khác trả về 404 NOT_FOUND.
       operationId: getHotelById
       parameters:
         - name: id
@@ -237,7 +237,7 @@ paths:
                 address: 12 Võ Nguyên Giáp, Sơn Trà
                 description: Khách sạn ven biển Đà Nẵng với view tuyệt đẹp.
         '404':
-          description: Khách sạn không tồn tại hoặc chưa được duyệt (không APPROVED)
+          description: Khách sạn không tồn tại hoặc chưa được duyệt (không APPROVED, trừ trường hợp PARTNER chủ sở hữu)
           content:
             application/json:
               schema:
@@ -253,7 +253,7 @@ paths:
         - hotels
       summary: Xem danh sách loại phòng của khách sạn
       description: >
-        Lấy danh sách các loại phòng thuộc khách sạn.
+        Lấy danh sách các loại phòng thuộc khách sạn (khách sạn ở trạng thái APPROVED, hoặc người gọi là PARTNER chủ sở hữu khách sạn đó).
         Nếu truyền thêm tham số `checkIn` và `checkOut`, trường `available` sẽ trả về số lượng phòng còn trống trong khoảng thời gian đó.
         Nếu không truyền ngày, trường `available` trả về `null`.
       operationId: getHotelRoomTypes

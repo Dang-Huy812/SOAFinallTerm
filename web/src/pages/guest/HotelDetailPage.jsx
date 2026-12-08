@@ -12,8 +12,6 @@ import {
 } from '../../components/ui.jsx';
 import { calcNights, formatVND, validateStay } from '../../utils/format.js';
 
-// Trang chi tiết khách sạn: tách ngày đang nhập khỏi ngày đã áp dụng để khi
-// đổi ô ngày không tự động gọi API lại và không thay cả trang bằng spinner.
 export default function HotelDetailPage() {
   const { hotelId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -22,13 +20,11 @@ export default function HotelDetailPage() {
   const initialOut = searchParams.get('checkOut') || '';
   const initialGuests = searchParams.get('guests') || '2';
 
-  // Ngày đang nhập trên form
   const [draftCheckIn, setDraftCheckIn] = useState(initialIn);
   const [draftCheckOut, setDraftCheckOut] = useState(initialOut);
   const [draftGuests, setDraftGuests] = useState(initialGuests);
   const [dateFormError, setDateFormError] = useState('');
 
-  // Ngày đã áp dụng để truy vấn phòng trống
   const [appliedCheckIn, setAppliedCheckIn] = useState(initialIn);
   const [appliedCheckOut, setAppliedCheckOut] = useState(initialOut);
   const [appliedGuests, setAppliedGuests] = useState(initialGuests);
@@ -132,43 +128,39 @@ export default function HotelDetailPage() {
   const nights = appliedDatesValid ? calcNights(appliedCheckIn, appliedCheckOut) : 0;
 
   return (
-    <div className="animate-editorial-in space-y-8">
+    <div className="animate-fade-in space-y-6">
       <div>
-        <Button variant="link" to={backToSearchUrl()} className="text-xs uppercase tracking-[0.14em]">
+        <Button variant="link" to={backToSearchUrl()}>
           ← Về trang tìm phòng
         </Button>
       </div>
 
-      {/* Tranh khổ rộng + tiêu đề lớn kiểu tạp chí */}
-      <section className="grid grid-cols-1 gap-6 border border-ink/15 bg-ivory p-5 sm:p-8 lg:grid-cols-12">
-        <div className="lg:col-span-6">
-          <CityArt city={hotel.city} hotelId={hotel.id} variant="wide" className="h-56 w-full sm:h-72" />
+      {/* Thông tin khách sạn + tranh minh hoạ */}
+      <Card className="grid grid-cols-1 gap-6 p-5 sm:p-7 lg:grid-cols-12">
+        <div className="lg:col-span-5">
+          <CityArt city={hotel.city} hotelId={hotel.id} className="h-56 w-full sm:h-64" />
         </div>
-        <div className="flex flex-col justify-between lg:col-span-6">
+        <div className="flex flex-col justify-between lg:col-span-7">
           <div>
-            <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
+            <span className="inline-block rounded-full bg-accent-soft px-3 py-1 text-xs font-semibold text-text">
               {hotel.city}
             </span>
-            <h1 className="mt-2 font-serif text-3xl font-semibold leading-tight text-ink sm:text-4xl">
-              {hotel.name}
-            </h1>
-            <p className="mt-2 text-sm text-ash">{hotel.address}</p>
+            <h1 className="mt-3 text-2xl font-bold text-text sm:text-3xl">{hotel.name}</h1>
+            <p className="mt-1.5 text-sm text-muted">{hotel.address}</p>
             {hotel.description && (
-              <p className="mt-4 border-t border-ink/10 pt-4 text-sm leading-relaxed text-ink/85">
-                {hotel.description}
-              </p>
+              <p className="mt-4 text-sm leading-relaxed text-text/90">{hotel.description}</p>
             )}
           </div>
-          <div className="mt-6 flex items-center justify-between border-t border-ink/15 pt-4 text-xs text-ash">
-            <span>{rooms.length} hạng phòng</span>
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-primary/10 pt-4 text-xs text-muted">
+            <span>{rooms.length} loại phòng</span>
             {appliedDatesValid && (
-              <span className="font-medium text-jade">
-                Đang xem giá cho {nights} đêm · {Number(appliedGuests) || 1} khách
+              <span className="rounded-full bg-success-soft px-3 py-1 font-semibold text-success">
+                Đang xem giá {nights} đêm · {Number(appliedGuests) || 1} khách
               </span>
             )}
           </div>
         </div>
-      </section>
+      </Card>
 
       {/* Thanh chọn ngày */}
       <Card className="p-5 sm:p-6">
@@ -202,17 +194,17 @@ export default function HotelDetailPage() {
             </Button>
           </div>
         </form>
-        {dateFormError && <p className="mt-3 text-xs text-lacquer">{dateFormError}</p>}
+        {dateFormError && <p className="mt-3 text-xs font-medium text-danger">{dateFormError}</p>}
         {!dateFormError && draftDatesValid && (
-          <p className="mt-3 text-xs text-ash">
+          <p className="mt-3 text-xs text-muted">
             Khoảng chọn: {calcNights(draftCheckIn, draftCheckOut)} đêm · {Number(draftGuests) || 0} khách
             {(draftCheckIn !== appliedCheckIn || draftCheckOut !== appliedCheckOut) && (
-              <span className="ml-2 text-lacquer">· Bấm “Tìm phòng trống” để cập nhật số phòng.</span>
+              <span className="ml-2 font-semibold text-primary">· Bấm “Tìm phòng trống” để cập nhật số phòng.</span>
             )}
           </p>
         )}
         {!draftDatesValid && (
-          <p className="mt-3 text-xs text-ash">
+          <p className="mt-3 text-xs text-muted">
             Chọn ngày hợp lệ (không quá khứ, trả sau nhận, tối đa 30 đêm) và bấm “Tìm phòng trống” để xem số phòng trống và đặt phòng.
           </p>
         )}
@@ -229,11 +221,11 @@ export default function HotelDetailPage() {
         />
       )}
 
-      {/* Danh sách loại phòng kiểu thực đơn */}
+      {/* Danh sách loại phòng */}
       <section className="space-y-4">
-        <div className="flex items-baseline justify-between border-b border-ink/15 pb-3">
-          <h2 className="font-serif text-2xl font-semibold text-ink">Các loại phòng</h2>
-          {roomsLoading && <span className="text-xs text-ash">Đang cập nhật phòng trống...</span>}
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-bold text-text">Các loại phòng</h2>
+          {roomsLoading && <span className="text-xs font-medium text-primary">Đang cập nhật phòng trống...</span>}
         </div>
 
         {rooms.length === 0 ? (
@@ -245,28 +237,28 @@ export default function HotelDetailPage() {
             actionTo={backToSearchUrl()}
           />
         ) : (
-          <div className={`divide-y divide-ink/15 border border-ink/15 bg-ivory ${roomsLoading ? 'opacity-60' : ''}`}>
+          <div className={`space-y-4 ${roomsLoading ? 'opacity-60' : ''}`}>
             {rooms.map((rt) => {
               const soldOut = appliedDatesValid && rt.available === 0;
               const canBook = appliedDatesValid && !soldOut && !roomsLoading;
               const totalStayPrice = appliedDatesValid ? rt.pricePerNight * nights : null;
 
               return (
-                <div
+                <Card
                   key={rt.id}
-                  className={`flex flex-col gap-5 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6 ${
-                    soldOut ? 'opacity-50' : ''
+                  className={`flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6 ${
+                    soldOut ? 'opacity-55' : ''
                   }`}
                 >
-                  <div className="flex-1 space-y-2">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <h3 className="font-serif text-xl font-semibold text-ink">{rt.name}</h3>
+                  <div className="flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h3 className="text-lg font-bold text-text">{rt.name}</h3>
                       {appliedDatesValid && (
                         <span
-                          className={`rounded-[2px] border px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider ${
+                          className={`rounded-full px-3 py-0.5 text-xs font-semibold ${
                             soldOut
-                              ? 'border-lacquer/40 bg-lacquer-soft text-lacquer-dark'
-                              : 'border-jade/40 bg-jade-soft text-jade-dark'
+                              ? 'bg-danger-soft text-danger'
+                              : 'bg-success-soft text-success'
                           }`}
                         >
                           {soldOut ? 'Hết phòng' : `Còn ${rt.available} phòng trống`}
@@ -274,26 +266,26 @@ export default function HotelDetailPage() {
                       )}
                     </div>
 
-                    <p className="text-xs uppercase tracking-[0.12em] text-ash">
+                    <p className="text-xs font-medium text-muted">
                       Tối đa {rt.capacity} khách · Khách sạn có {rt.totalRooms} phòng loại này
                     </p>
 
                     {rt.description && (
-                      <p className="max-w-2xl text-sm leading-relaxed text-ink/85">{rt.description}</p>
+                      <p className="max-w-2xl text-sm text-text/85">{rt.description}</p>
                     )}
                   </div>
 
-                  <div className="flex flex-col items-start gap-3 border-t border-ink/10 pt-4 sm:items-end sm:border-t-0 sm:pt-0">
+                  <div className="flex flex-col items-start gap-3 border-t border-primary/10 pt-4 sm:items-end sm:border-t-0 sm:pt-0">
                     <div className="sm:text-right">
                       <div>
-                        <span className="font-serif text-xl font-semibold text-lacquer">
+                        <span className="text-xl font-bold text-primary">
                           {formatVND(rt.pricePerNight)}
                         </span>
-                        <span className="text-xs text-ash"> /đêm</span>
+                        <span className="text-xs text-muted">/đêm</span>
                       </div>
                       {totalStayPrice !== null && (
-                        <p className="mt-0.5 text-xs font-medium text-ink">
-                          Tổng {nights} đêm: <span className="font-semibold">{formatVND(totalStayPrice)}</span>
+                        <p className="mt-0.5 text-xs font-semibold text-text">
+                          Tổng {nights} đêm: {formatVND(totalStayPrice)}
                         </p>
                       )}
                     </div>
@@ -311,7 +303,7 @@ export default function HotelDetailPage() {
                       </Button>
                     )}
                   </div>
-                </div>
+                </Card>
               );
             })}
           </div>

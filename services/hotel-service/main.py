@@ -438,9 +438,26 @@ class HotelRequestHandler(BaseHTTPRequestHandler):
         self.send_json(200, {"items": items}, request_id)
         self._log_access("GET", "/hotels", 200, start_time, request_id)
 
+    def _can_view_hotel(self, hotel_row: dict) -> bool:
+        """
+        Khách sạn APPROVED được xem công khai.
+        Nếu chưa APPROVED, chỉ PARTNER là chủ sở hữu (X-User-Id khớp owner_id) mới được xem.
+        """
+        if hotel_row["status"] == "APPROVED":
+            return True
+        if self.headers.get("X-User-Role") != "PARTNER":
+            return False
+        user_id_str = self.headers.get("X-User-Id")
+        if not user_id_str:
+            return False
+        try:
+            return int(user_id_str) == hotel_row["owner_id"]
+        except ValueError:
+            return False
+
     def handle_get_hotel_by_id(self, hotel_id: int, request_id: str, start_time: float):
-        """GET /hotels/{id} (Công khai, chỉ trả khách sạn APPROVED)"""
-        sql = "SELECT id, name, city, address, description, status FROM hotels WHERE id = %s"
+        """GET /hotels/{id} (Công khai nếu APPROVED, hoặc PARTNER chủ sở hữu)"""
+        sql = "SELECT id, name, city, address, description, status, owner_id FROM hotels WHERE id = %s"
         conn = db.get_connection()
         try:
             with conn.cursor() as cur:
@@ -450,7 +467,7 @@ class HotelRequestHandler(BaseHTTPRequestHandler):
         finally:
             conn.close()
 
-        if not row or row["status"] != "APPROVED":
+        if not row or not self._can_view_hotel(row):
             self.send_error_response(404, "Không tìm thấy khách sạn", "NOT_FOUND", request_id=request_id)
             self._log_access("GET", f"/hotels/{hotel_id}", 404, start_time, request_id)
             return
@@ -459,7 +476,7 @@ class HotelRequestHandler(BaseHTTPRequestHandler):
         self._log_access("GET", f"/hotels/{hotel_id}", 200, start_time, request_id)
 
     def handle_get_hotel_room_types(self, hotel_id: int, query: Dict[str, list], request_id: str, start_time: float):
-        """GET /hotels/{id}/room-types (Công khai)"""
+        """GET /hotels/{id}/room-types (Công khai nếu APPROVED, hoặc PARTNER chủ sở hữu)"""
         check_in = query.get("checkIn", [None])[0]
         check_out = query.get("checkOut", [None])[0]
 
@@ -474,10 +491,10 @@ class HotelRequestHandler(BaseHTTPRequestHandler):
         conn = db.get_connection()
         try:
             with conn.cursor() as cur:
-                # Kiểm tra khách sạn tồn tại và APPROVED
-                cur.execute("SELECT id, status FROM hotels WHERE id = %s", (hotel_id,))
+                # Kiểm tra khách sạn tồn tại và (APPROVED hoặc người gọi là PARTNER chủ sở hữu)
+                cur.execute("SELECT id, status, owner_id FROM hotels WHERE id = %s", (hotel_id,))
                 hotel_row = cur.fetchone()
-                if not hotel_row or hotel_row["status"] != "APPROVED":
+                if not hotel_row or not self._can_view_hotel(hotel_row):
                     self.send_error_response(404, "Không tìm thấy khách sạn", "NOT_FOUND", request_id=request_id)
                     self._log_access("GET", f"/hotels/{hotel_id}/room-types", 404, start_time, request_id)
                     return
