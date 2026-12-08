@@ -1,14 +1,17 @@
-import { Card } from '../components/ui.jsx';
+import { EmptyState } from '../components/ui.jsx';
 
-// Trang mốc: bố cục chung đã chạy, nội dung nghiệp vụ từng màn hình
-// sẽ được hoàn thành ở các lượt tiếp theo.
+// Trang 404 / không tìm thấy: tranh nhỏ và một nút hành động về trang chủ.
 export default function PlaceholderPage({ title, description }) {
   return (
-    <div>
-      <h1 className="mb-4 text-xl font-bold text-slate-800">{title}</h1>
-      <Card className="p-8 text-center text-sm text-slate-500">
-        {description || 'Màn hình này sẽ được hoàn thành ở lượt làm việc tiếp theo.'}
-      </Card>
+    <div className="flex min-h-screen items-center justify-center bg-paper px-4 py-12">
+      <div className="w-full max-w-md">
+        <EmptyState
+          title={title || 'Không tìm thấy trang'}
+          description={description || 'Đường dẫn bạn truy cập không tồn tại hoặc đã được thay đổi.'}
+          actionLabel="Về trang chủ"
+          actionTo="/"
+        />
+      </div>
     </div>
   );
 }

@@ -1,19 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api.js';
-import { Alert, Button, Card, ErrorState, Modal, Spinner, StatusBadge } from '../../components/ui.jsx';
+import {
+  Alert,
+  Button,
+  EmptyState,
+  ErrorState,
+  Modal,
+  Spinner,
+  StatusBadge,
+  getStatusLabel,
+} from '../../components/ui.jsx';
 import { formatDateTime } from '../../utils/format.js';
 
 const STATUS_FILTERS = [
-  ['PENDING', 'Chờ duyệt (PENDING)'],
-  ['APPROVED', 'Đã duyệt (APPROVED)'],
-  ['REJECTED', 'Đã từ chối (REJECTED)'],
-  ['SUSPENDED', 'Đã khoá (SUSPENDED)'],
+  ['PENDING', 'Chờ duyệt'],
+  ['APPROVED', 'Đã duyệt'],
+  ['REJECTED', 'Đã từ chối'],
+  ['SUSPENDED', 'Tạm khoá'],
   ['', 'Tất cả'],
 ];
 
-// Trang duyệt khách sạn cho ADMIN: lọc theo trạng thái (mặc định PENDING);
-// các nút Duyệt, Từ chối (hộp thoại bắt buộc lý do), Khoá, Mở khoá chỉ hiện
-// khi chuyển trạng thái đó hợp lệ theo hợp đồng; xử lý 409 INVALID_STATUS_TRANSITION.
+// Trang duyệt khách sạn cho ADMIN: tiết chế, ưu tiên mật độ thông tin và thao tác nhanh.
 export default function AdminHotelsPage() {
   const [statusFilter, setStatusFilter] = useState('PENDING');
   const [hotels, setHotels] = useState(null);
@@ -21,7 +28,6 @@ export default function AdminHotelsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Hộp thoại từ chối
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState('');
@@ -53,7 +59,9 @@ export default function AdminHotelsPage() {
         status: newStatus,
         rejectReason: reason,
       });
-      setNotice(`Đã chuyển khách sạn #${updated.id} ("${updated.name}") sang trạng thái ${updated.status}.`);
+      setNotice(
+        `Đã chuyển khách sạn #${updated.id} ("${updated.name}") sang trạng thái ${getStatusLabel(updated.status)}.`
+      );
       setRejectTarget(null);
       setRejectReason('');
       load();
@@ -81,20 +89,24 @@ export default function AdminHotelsPage() {
   }
 
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/15 pb-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-800">Duyệt khách sạn</h1>
-          <p className="mt-1 text-sm text-slate-500">Xem xét và phê duyệt các khách sạn do đối tác đăng ký</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
+            Quản trị hệ thống
+          </p>
+          <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Duyệt khách sạn</h1>
         </div>
 
         <div className="flex items-center gap-2">
-          <label htmlFor="hFilter" className="text-sm font-medium text-slate-700">Lọc theo:</label>
+          <label htmlFor="hFilter" className="text-xs font-semibold uppercase tracking-wider text-ash">
+            Lọc theo:
+          </label>
           <select
             id="hFilter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-primary-500"
+            className="rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink"
           >
             {STATUS_FILTERS.map(([value, label]) => (
               <option key={value} value={value}>{label}</option>
@@ -103,114 +115,104 @@ export default function AdminHotelsPage() {
         </div>
       </div>
 
-      {notice && (
-        <div className="mb-4">
-          <Alert kind="success">{notice}</Alert>
-        </div>
-      )}
-      {error && (
-        <div className="mb-4">
-          <ErrorState error={error} onRetry={load} />
-        </div>
-      )}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <ErrorState error={error} onRetry={load} />}
 
       {loading && <Spinner label="Đang tải danh sách khách sạn..." />}
 
       {!loading && hotels && hotels.length === 0 && (
-        <Card className="p-10 text-center text-sm text-slate-500">
-          Không có khách sạn nào ở trạng thái này.
-        </Card>
+        <EmptyState
+          title="Không có khách sạn nào"
+          description="Không có hồ sơ khách sạn nào ở trạng thái đang lọc."
+        />
       )}
 
       {!loading && hotels && hotels.length > 0 && (
-        <div className="space-y-4">
+        <div className="divide-y divide-ink/15 border border-ink/15 bg-ivory">
           {hotels.map((h) => {
-            // Theo hợp đồng:
-            // PENDING -> APPROVED | REJECTED
-            // APPROVED -> SUSPENDED
-            // SUSPENDED -> APPROVED
             const canApprove = h.status === 'PENDING' || h.status === 'SUSPENDED';
             const canReject = h.status === 'PENDING';
             const canSuspend = h.status === 'APPROVED';
 
             return (
-              <Card key={h.id} className="p-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-3">
-                      <h2 className="text-lg font-semibold text-slate-800">#{h.id} - {h.name}</h2>
-                      <StatusBadge value={h.status} />
+              <div key={h.id} className="flex flex-wrap items-start justify-between gap-4 p-5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="font-mono text-xs text-ash">#{h.id}</span>
+                    <h2 className="font-serif text-lg font-semibold text-ink">{h.name}</h2>
+                    <StatusBadge value={h.status} />
+                  </div>
+                  <p className="mt-1 text-sm text-ash">
+                    {h.city} · {h.address}
+                  </p>
+                  {h.description && <p className="mt-2 text-sm text-ink/85">{h.description}</p>}
+                  <p className="mt-2 text-xs text-ash">
+                    Chủ sở hữu: #{h.ownerId} · Tạo lúc {formatDateTime(h.createdAt)}
+                  </p>
+
+                  {h.status === 'REJECTED' && h.rejectReason && (
+                    <div className="mt-3 border border-lacquer/35 bg-lacquer-soft p-3 text-sm text-lacquer-dark">
+                      <span className="font-semibold">Lý do từ chối:</span> {h.rejectReason}
                     </div>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {h.city} · {h.address}
-                    </p>
-                    {h.description && <p className="mt-2 text-sm text-slate-600">{h.description}</p>}
-                    <p className="mt-2 text-xs text-slate-400">
-                      Chủ sở hữu ID: #{h.ownerId} · Tạo lúc {formatDateTime(h.createdAt)}
-                    </p>
-
-                    {h.status === 'REJECTED' && h.rejectReason && (
-                      <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                        <span className="font-semibold">Lý do từ chối:</span> {h.rejectReason}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Nút hành động theo trạng thái hợp lệ */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    {canApprove && (
-                      <Button
-                        onClick={() => handleStatusChange(h, 'APPROVED')}
-                        disabled={acting}
-                        className="!bg-emerald-600 hover:!bg-emerald-700"
-                      >
-                        {h.status === 'SUSPENDED' ? 'Mở khoá' : 'Duyệt (APPROVED)'}
-                      </Button>
-                    )}
-                    {canReject && (
-                      <Button
-                        variant="danger"
-                        onClick={() => {
-                          setRejectTarget(h);
-                          setRejectReason('');
-                          setRejectError('');
-                        }}
-                        disabled={acting}
-                      >
-                        Từ chối (REJECTED)
-                      </Button>
-                    )}
-                    {canSuspend && (
-                      <Button
-                        variant="secondary"
-                        onClick={() => handleStatusChange(h, 'SUSPENDED')}
-                        disabled={acting}
-                        className="!border-amber-400 !text-amber-800 hover:!bg-amber-50"
-                      >
-                        Khoá (SUSPENDED)
-                      </Button>
-                    )}
-                  </div>
+                  )}
                 </div>
-              </Card>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {canApprove && (
+                    <Button
+                      onClick={() => handleStatusChange(h, 'APPROVED')}
+                      disabled={acting}
+                      className="!border-jade !bg-jade !px-3.5 !py-1.5 !text-xs hover:!bg-jade-dark"
+                    >
+                      {h.status === 'SUSPENDED' ? 'Mở khoá' : 'Duyệt'}
+                    </Button>
+                  )}
+                  {canReject && (
+                    <Button
+                      variant="danger"
+                      className="!px-3.5 !py-1.5 !text-xs"
+                      onClick={() => {
+                        setRejectTarget(h);
+                        setRejectReason('');
+                        setRejectError('');
+                      }}
+                      disabled={acting}
+                    >
+                      Từ chối
+                    </Button>
+                  )}
+                  {canSuspend && (
+                    <Button
+                      variant="secondary"
+                      className="!px-3.5 !py-1.5 !text-xs"
+                      onClick={() => handleStatusChange(h, 'SUSPENDED')}
+                      disabled={acting}
+                    >
+                      Khoá
+                    </Button>
+                  )}
+                </div>
+              </div>
             );
           })}
         </div>
       )}
 
-      {/* Hộp thoại từ chối khách sạn (bắt buộc nhập lý do) */}
       <Modal
         isOpen={Boolean(rejectTarget)}
         onClose={() => setRejectTarget(null)}
-        title={`Từ chối khách sạn #${rejectTarget?.id} ("${rejectTarget?.name}")`}
+        title={`Từ chối khách sạn #${rejectTarget?.id}`}
       >
         <form onSubmit={submitReject} className="space-y-4" noValidate>
           {rejectError && <Alert kind="error">{rejectError}</Alert>}
-          <p className="text-sm text-slate-600">
-            Vui lòng nêu rõ lý do từ chối để đối tác biết và khắc phục thông tin:
+          <p className="text-sm text-ash">
+            Nêu rõ lý do từ chối khách sạn <strong className="text-ink">“{rejectTarget?.name}”</strong> để đối tác biết và khắc phục:
           </p>
           <div>
-            <label htmlFor="rReason" className="mb-1 block text-sm font-medium text-slate-700">
+            <label
+              htmlFor="rReason"
+              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
+            >
               Lý do từ chối *
             </label>
             <textarea
@@ -218,10 +220,10 @@ export default function AdminHotelsPage() {
               rows={3}
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="VD: Thiếu giấy phép kinh doanh khách sạn / Địa chỉ không hợp lệ..."
+              placeholder="VD: Thiếu giấy phép kinh doanh / Địa chỉ không hợp lệ..."
               maxLength={500}
               required
-              className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500"
+              className="block w-full rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink focus:ring-1 focus:ring-ink"
             />
           </div>
 

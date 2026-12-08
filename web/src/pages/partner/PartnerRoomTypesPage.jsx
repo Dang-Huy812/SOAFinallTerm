@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Alert, Button, Card, Input, Modal, Spinner } from '../../components/ui.jsx';
+import {
+  Alert,
+  Button,
+  EmptyState,
+  ErrorState,
+  Input,
+  Modal,
+  Spinner,
+} from '../../components/ui.jsx';
 import { formatVND } from '../../utils/format.js';
 
-// Trang quản lý loại phòng của khách sạn cho PARTNER: thêm mới và sửa loại phòng.
+// Trang quản lý loại phòng của khách sạn cho PARTNER.
 export default function PartnerRoomTypesPage() {
   const { hotelId } = useParams();
 
@@ -14,9 +22,8 @@ export default function PartnerRoomTypesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Modal thêm/sửa loại phòng
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingRoom, setEditingRoom] = useState(null); // null = thêm mới
+  const [editingRoom, setEditingRoom] = useState(null);
   const [name, setName] = useState('');
   const [capacity, setCapacity] = useState('2');
   const [pricePerNight, setPricePerNight] = useState('500000');
@@ -122,73 +129,70 @@ export default function PartnerRoomTypesPage() {
   if (error && !hotel) {
     return (
       <div className="space-y-4">
-        <Alert kind="error">{error}</Alert>
-        <Link to="/partner/hotels" className="text-sm text-primary-600 hover:underline">
+        <ErrorState error={error} onRetry={load} />
+        <Button variant="link" to="/partner/hotels">
           ← Về danh sách khách sạn của tôi
-        </Link>
+        </Button>
       </div>
     );
   }
 
   return (
-    <div>
-      <Link to="/partner/hotels" className="mb-4 inline-block text-sm text-primary-600 hover:underline">
-        ← Về danh sách khách sạn của tôi
-      </Link>
+    <div className="space-y-5">
+      <div>
+        <Button variant="link" to="/partner/hotels" className="text-xs uppercase tracking-[0.14em]">
+          ← Về danh sách khách sạn của tôi
+        </Button>
+      </div>
 
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/15 pb-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-800">Loại phòng: {hotel?.name}</h1>
-          <p className="mt-1 text-sm text-slate-500">
+          <h1 className="font-serif text-2xl font-semibold text-ink">Loại phòng: {hotel?.name}</h1>
+          <p className="mt-1 text-sm text-ash">
             {hotel?.city} · {hotel?.address}
           </p>
         </div>
         <Button onClick={openCreateModal}>+ Thêm loại phòng mới</Button>
       </div>
 
-      {notice && (
-        <div className="mb-4">
-          <Alert kind="success">{notice}</Alert>
-        </div>
-      )}
-      {error && (
-        <div className="mb-4">
-          <Alert kind="error">{error}</Alert>
-        </div>
-      )}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <ErrorState error={error} onRetry={load} />}
 
       {loading && <Spinner label="Đang cập nhật danh sách phòng..." />}
 
       {!loading && rooms && rooms.length === 0 && (
-        <Card className="p-10 text-center text-sm text-slate-500">
-          Khách sạn chưa có loại phòng nào. Bấm <b>"+ Thêm loại phòng mới"</b> để thêm.
-        </Card>
+        <EmptyState
+          city={hotel?.city}
+          title="Chưa có loại phòng nào"
+          description="Thêm loại phòng đầu tiên để khách có thể tìm kiếm và đặt phòng."
+          actionLabel="+ Thêm loại phòng mới"
+          onAction={openCreateModal}
+        />
       )}
 
       {!loading && rooms && rooms.length > 0 && (
-        <div className="space-y-4">
+        <div className="divide-y divide-ink/15 border border-ink/15 bg-ivory">
           {rooms.map((r) => (
-            <Card key={r.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
-              <div className="flex-1">
-                <h3 className="text-base font-semibold text-slate-800">{r.name}</h3>
-                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500">
-                  <span>Sức chứa: <b>{r.capacity} người</b></span>
-                  <span>Tổng số phòng: <b>{r.totalRooms} phòng</b></span>
+            <div key={r.id} className="flex flex-wrap items-center justify-between gap-4 p-5">
+              <div className="min-w-0 flex-1">
+                <h2 className="font-serif text-lg font-semibold text-ink">{r.name}</h2>
+                <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ash">
+                  <span>Sức chứa: <b className="font-medium text-ink">{r.capacity} người</b></span>
+                  <span>Tổng số phòng: <b className="font-medium text-ink">{r.totalRooms} phòng</b></span>
                   <span>
-                    Giá mỗi đêm: <b className="text-primary-600">{formatVND(r.pricePerNight)}</b>
+                    Giá mỗi đêm: <b className="font-semibold text-lacquer">{formatVND(r.pricePerNight)}</b>
                   </span>
                 </div>
-                {r.description && <p className="mt-2 text-sm text-slate-600">{r.description}</p>}
+                {r.description && <p className="mt-2 text-sm text-ink/85">{r.description}</p>}
               </div>
-              <Button variant="secondary" onClick={() => openEditModal(r)}>
+              <Button variant="secondary" className="!px-3 !py-1.5 !text-xs" onClick={() => openEditModal(r)}>
                 Sửa loại phòng
               </Button>
-            </Card>
+            </div>
           ))}
         </div>
       )}
 
-      {/* Modal Thêm / Sửa loại phòng */}
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -207,7 +211,7 @@ export default function PartnerRoomTypesPage() {
           />
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Input
-              label="Sức chứa (1-10 người) *"
+              label="Sức chứa (1-10) *"
               id="rtCapacity"
               type="number"
               min="1"
@@ -217,7 +221,7 @@ export default function PartnerRoomTypesPage() {
               required
             />
             <Input
-              label="Tổng số phòng (0-1000) *"
+              label="Tổng số phòng *"
               id="rtTotal"
               type="number"
               min="0"
@@ -238,7 +242,10 @@ export default function PartnerRoomTypesPage() {
             />
           </div>
           <div>
-            <label htmlFor="rtDesc" className="mb-1 block text-sm font-medium text-slate-700">
+            <label
+              htmlFor="rtDesc"
+              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
+            >
               Mô tả loại phòng (tuỳ chọn)
             </label>
             <textarea
@@ -246,9 +253,9 @@ export default function PartnerRoomTypesPage() {
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Giường đơn, ban công, bồn tắm, minibar..."
+              placeholder="Giường, hướng nhìn, bố trí..."
               maxLength={2000}
-              className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+              className="block w-full rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink focus:ring-1 focus:ring-ink"
             />
           </div>
 

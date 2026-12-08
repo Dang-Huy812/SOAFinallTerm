@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
+import BookingSteps from '../../components/BookingSteps.jsx';
 import { Alert, Button, Card, Input, Spinner } from '../../components/ui.jsx';
 import { calcNights, formatDate, formatVND, isValidPhone, validateStay } from '../../utils/format.js';
 
-// Trang đặt phòng: form thông tin người ở + tóm tắt tiền. Nút "Xác nhận đặt
-// phòng" chỉ bật khi dữ liệu đầy đủ và hợp lệ. Lỗi 409 ROOM_UNAVAILABLE hiển
-// thị "Phòng vừa hết" kèm nút quay lại chọn ngày khác.
+// Trang đặt phòng: chỉ báo 3 bước, form thông tin người ở và "Phiếu giữ phòng"
+// giống cuống vé dính khi cuộn; trên mobile đưa tổng tiền lên chỗ dễ thấy.
 export default function BookingPage() {
   const { hotelId, roomTypeId } = useParams();
   const [searchParams] = useSearchParams();
@@ -27,6 +27,7 @@ export default function BookingPage() {
   const [guestPhone, setGuestPhone] = useState('');
   const [prefilling, setPrefilling] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [formError, setFormError] = useState('');
   const [roomGone, setRoomGone] = useState(false); // 409 ROOM_UNAVAILABLE
 
@@ -83,7 +84,11 @@ export default function BookingPage() {
       : room && guestsNum > room.capacity
         ? `Số khách không được vượt sức chứa (${room.capacity} người)`
         : '';
-  const nameError = !guestName.trim() ? 'Vui lòng nhập tên người ở' : guestName.trim().length > 100 ? 'Tên tối đa 100 ký tự' : '';
+  const nameError = !guestName.trim()
+    ? 'Vui lòng nhập tên người ở'
+    : guestName.trim().length > 100
+      ? 'Tên tối đa 100 ký tự'
+      : '';
   const phoneError = !isValidPhone(guestPhone.trim()) ? 'SĐT gồm 9-11 chữ số' : '';
 
   const soldOut = room && stayError === null && room.available === 0;
@@ -92,6 +97,7 @@ export default function BookingPage() {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    setSubmitted(true);
     if (!canSubmit) return;
     setFormError('');
     setSubmitting(true);
@@ -121,25 +127,55 @@ export default function BookingPage() {
     return (
       <div className="space-y-4">
         <Alert kind="error">{loadError}</Alert>
-        <Link to={`/hotels/${hotelId}`} className="text-sm text-primary-600 hover:underline">← Về khách sạn</Link>
+        <Button variant="link" to={`/hotels/${hotelId}`}>
+          ← Về khách sạn
+        </Button>
       </div>
     );
   }
 
-  return (
-    <div>
-      <Link to={`/hotels/${hotelId}?checkIn=${checkIn}&checkOut=${checkOut}&guests=${guests}`} className="mb-4 inline-block text-sm text-primary-600 hover:underline">
-        ← Về danh sách phòng
-      </Link>
-      <h1 className="mb-1 text-xl font-bold text-slate-800">Đặt phòng</h1>
-      <p className="mb-5 text-sm text-slate-500">
-        {hotel.name} · {room.name}
-      </p>
+  const backDetailUrl = `/hotels/${hotelId}?checkIn=${checkIn}&checkOut=${checkOut}&guests=${guests}`;
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Form thông tin */}
-        <Card className="p-5 lg:col-span-2">
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+  return (
+    <div className="animate-editorial-in">
+      <div className="mb-4">
+        <Button variant="link" to={backDetailUrl} className="text-xs uppercase tracking-[0.14em]">
+          ← Về danh sách phòng
+        </Button>
+      </div>
+
+      <BookingSteps currentStep={1} />
+
+      <div className="mb-6">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
+          {hotel.city}
+        </p>
+        <h1 className="mt-1 font-serif text-3xl font-semibold text-ink">Đặt phòng</h1>
+        <p className="mt-1 text-sm text-ash">
+          {hotel.name} · {room.name}
+        </p>
+      </div>
+
+      {/* Thanh tổng tiền nổi bật trên mobile */}
+      <div className="mb-5 flex items-center justify-between border border-ink/20 bg-ivory px-4 py-3 lg:hidden">
+        <div>
+          <span className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-ash">
+            Tổng tạm tính ({nights} đêm)
+          </span>
+          <span className="text-xs text-ash">
+            {formatDate(checkIn)} → {formatDate(checkOut)}
+          </span>
+        </div>
+        <span className="font-serif text-xl font-semibold text-lacquer">{formatVND(total)}</span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        {/* Form thông tin người ở */}
+        <Card className="p-5 sm:p-7 lg:col-span-7">
+          <h2 className="mb-5 border-b border-ink/15 pb-3 font-serif text-xl font-semibold text-ink">
+            Thông tin người lưu trú
+          </h2>
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Input label="Ngày nhận phòng" id="bIn" type="date" value={checkIn} disabled />
               <Input label="Ngày trả phòng" id="bOut" type="date" value={checkOut} disabled />
@@ -152,17 +188,18 @@ export default function BookingPage() {
                 value={guests}
                 onChange={(e) => setGuests(e.target.value)}
                 error={guestsError}
+                showError={submitted}
               />
             </div>
 
-            <label className="flex items-center gap-2 text-sm text-slate-700">
+            <label className="flex cursor-pointer items-center gap-2.5 border border-ink/15 bg-paper/60 px-3.5 py-2.5 text-sm text-ink">
               <input
                 type="checkbox"
                 checked={forMyself}
                 onChange={(e) => setForMyself(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-primary-600"
+                className="h-4 w-4 accent-lacquer"
               />
-              Đặt cho chính tôi (điền sẵn từ hồ sơ)
+              <span>Đặt cho chính tôi (điền sẵn từ hồ sơ)</span>
             </label>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -173,6 +210,7 @@ export default function BookingPage() {
                 onChange={(e) => setGuestName(e.target.value)}
                 placeholder="VD: Nguyễn Văn A"
                 error={nameError}
+                showError={submitted}
                 disabled={prefilling}
               />
               <Input
@@ -182,6 +220,7 @@ export default function BookingPage() {
                 onChange={(e) => setGuestPhone(e.target.value.replace(/[^0-9]/g, ''))}
                 placeholder="VD: 0901234567"
                 error={phoneError}
+                showError={submitted}
                 disabled={prefilling}
               />
             </div>
@@ -192,9 +231,9 @@ export default function BookingPage() {
               <Alert kind="error">
                 <div className="space-y-3">
                   <p className="font-medium">Phòng vừa hết. Vui lòng chọn ngày khác hoặc loại phòng khác.</p>
-                  <Link to={`/hotels/${hotelId}?checkIn=${checkIn}&checkOut=${checkOut}&guests=${guests}`}>
-                    <Button variant="secondary">Quay lại chọn ngày khác</Button>
-                  </Link>
+                  <Button variant="secondary" to={backDetailUrl}>
+                    Quay lại chọn ngày khác
+                  </Button>
                 </div>
               </Alert>
             )}
@@ -203,30 +242,72 @@ export default function BookingPage() {
               <Alert kind="error">Loại phòng này đã hết cho ngày đã chọn. Hãy quay lại chọn ngày khác.</Alert>
             )}
 
-            <Button type="submit" className="w-full sm:w-auto" disabled={!canSubmit}>
-              {submitting ? 'Đang tạo giữ chỗ...' : 'Xác nhận đặt phòng'}
-            </Button>
+            <div className="pt-2">
+              <Button type="submit" className="w-full sm:w-auto" disabled={!canSubmit}>
+                {submitting ? 'Đang tạo giữ chỗ...' : 'Xác nhận đặt phòng'}
+              </Button>
+            </div>
           </form>
         </Card>
 
-        {/* Tóm tắt đơn */}
-        <Card className="h-fit p-5">
-          <h2 className="mb-3 text-base font-semibold text-slate-800">Tóm tắt</h2>
-          <dl className="space-y-2 text-sm">
-            <div className="flex justify-between"><dt className="text-slate-500">Nhận phòng</dt><dd>{formatDate(checkIn)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Trả phòng</dt><dd>{formatDate(checkOut)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Số đêm</dt><dd>{nights} đêm</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Giá mỗi đêm</dt><dd>{formatVND(room.pricePerNight)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-500">Sức chứa</dt><dd>{room.capacity} người</dd></div>
-            <div className="mt-2 flex justify-between border-t border-slate-200 pt-3 text-base font-bold">
-              <dt>Tổng tiền</dt>
-              <dd className="text-primary-600">{formatVND(total)}</dd>
+        {/* Phiếu giữ phòng giống cuống vé, dính khi cuộn */}
+        <aside className="lg:col-span-5">
+          <div className="lg:sticky lg:top-24">
+            <div className="border border-ink/25 bg-ivory">
+              <div className="border-b border-ink/15 bg-paper/70 px-6 py-4">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-lacquer">
+                  Phiếu giữ phòng
+                </p>
+                <h2 className="mt-1 font-serif text-xl font-semibold text-ink">{hotel.name}</h2>
+                <p className="text-xs text-ash">{room.name}</p>
+              </div>
+
+              <dl className="space-y-3 px-6 py-5 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-ash">Nhận phòng</dt>
+                  <dd className="font-medium text-ink">{formatDate(checkIn)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ash">Trả phòng</dt>
+                  <dd className="font-medium text-ink">{formatDate(checkOut)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ash">Thời gian lưu trú</dt>
+                  <dd className="font-medium text-ink">{nights} đêm</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ash">Giá mỗi đêm</dt>
+                  <dd className="text-ink">{formatVND(room.pricePerNight)}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-ash">Sức chứa</dt>
+                  <dd className="text-ink">{room.capacity} người</dd>
+                </div>
+              </dl>
+
+              {/* Đường răng cưa cuống vé */}
+              <div className="relative flex items-center px-2">
+                <span className="-ml-4 h-4 w-4 rounded-full border-r border-ink/25 bg-paper" aria-hidden="true" />
+                <div className="mx-1 flex-1 border-t border-dashed border-ink/30" />
+                <span className="-mr-4 h-4 w-4 rounded-full border-l border-ink/25 bg-paper" aria-hidden="true" />
+              </div>
+
+              <div className="px-6 py-5">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-[0.14em] text-ash">
+                    Tổng thanh toán
+                  </span>
+                  <span className="font-serif text-2xl font-semibold text-lacquer">
+                    {formatVND(total)}
+                  </span>
+                </div>
+                <p className="mt-3 text-xs leading-relaxed text-ash">
+                  Sau khi xác nhận, chỗ được giữ trong 10 phút. Bạn cần nhập mã OTP gửi về email và thanh toán toàn bộ bằng số dư ví trong thời gian này.
+                </p>
+              </div>
             </div>
-          </dl>
-          <p className="mt-3 text-xs text-slate-400">
-            Sau khi đặt, chỗ được giữ trong 10 phút. Bạn cần nhập OTP và thanh toán toàn bộ bằng số dư ví trong thời gian này.
-          </p>
-        </Card>
+          </div>
+        </aside>
       </div>
     </div>
   );

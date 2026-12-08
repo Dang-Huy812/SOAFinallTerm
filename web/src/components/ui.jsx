@@ -1,53 +1,111 @@
-// Bộ thành phần giao diện dùng chung để các trang nhất quán về màu sắc, nút,
-// thẻ, trạng thái đang tải và thông báo lỗi/thành công.
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import CityArt from './CityArt.jsx';
 
-export function Button({ children, variant = 'primary', className = '', ...props }) {
+// Bộ thành phần giao diện dùng chung theo phong cách Tạp chí lữ hành Đông Dương.
+
+export function Button({
+  children,
+  variant = 'primary',
+  to,
+  className = '',
+  type = 'button',
+  ...props
+}) {
   const base =
-    'inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50';
+    'inline-flex items-center justify-center gap-2 rounded-[2px] px-4 py-2.5 text-sm font-medium tracking-wide transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer focus-visible:ring-offset-2 focus-visible:ring-offset-paper disabled:cursor-not-allowed disabled:opacity-45';
   const variants = {
-    primary: 'bg-primary-600 text-white hover:bg-primary-700',
-    secondary: 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50',
-    danger: 'bg-red-600 text-white hover:bg-red-700',
+    primary: 'border border-lacquer bg-lacquer text-ivory hover:bg-lacquer-dark hover:border-lacquer-dark',
+    secondary: 'border border-ink/25 bg-ivory text-ink hover:border-ink/60 hover:bg-paper',
+    danger: 'border border-lacquer-dark bg-lacquer-dark text-ivory hover:bg-ink hover:border-ink',
+    ghost: 'border border-transparent bg-transparent text-ink hover:bg-ink/5',
+    link: 'border-none bg-transparent px-0 py-0 text-lacquer hover:text-lacquer-dark underline-offset-4 hover:underline',
   };
+
+  const cls = `${base} ${variants[variant] || variants.primary} ${className}`;
+
+  if (to) {
+    return (
+      <Link to={to} className={cls} {...props}>
+        {children}
+      </Link>
+    );
+  }
+
   return (
-    <button className={`${base} ${variants[variant]} ${className}`} {...props}>
+    <button type={type} className={cls} {...props}>
       {children}
     </button>
   );
 }
 
-export function Input({ label, id, error, className = '', ...props }) {
+export function Input({
+  label,
+  id,
+  error,
+  showError = false,
+  className = '',
+  onBlur,
+  ...props
+}) {
+  const [touched, setTouched] = useState(false);
+  const visibleError = (touched || showError) && error ? error : '';
+  const errorId = id ? `${id}-error` : undefined;
+
+  function handleBlur(e) {
+    setTouched(true);
+    if (onBlur) onBlur(e);
+  }
+
   return (
     <div className={className}>
       {label && (
-        <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
+        <label
+          htmlFor={id}
+          className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
+        >
           {label}
         </label>
       )}
       <input
         id={id}
-        className={`block w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary-500 ${
-          error ? 'border-red-400' : 'border-slate-300'
+        onBlur={handleBlur}
+        aria-invalid={visibleError ? 'true' : undefined}
+        aria-describedby={visibleError && errorId ? errorId : undefined}
+        className={`block w-full rounded-[2px] border bg-ivory px-3 py-2.5 text-sm text-ink placeholder:text-ash/60 outline-none transition-colors focus:border-ink focus:ring-1 focus:ring-ink disabled:bg-paper/70 disabled:text-ash ${
+          visibleError ? 'border-lacquer' : 'border-ink/25'
         }`}
         {...props}
       />
+      {visibleError && (
+        <p id={errorId} className="mt-1.5 text-xs text-lacquer">
+          {visibleError}
+        </p>
+      )}
     </div>
   );
 }
 
 export function Card({ children, className = '' }) {
-  return <div className={`rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}>{children}</div>;
+  return (
+    <div className={`rounded-[2px] border border-ink/15 bg-ivory ${className}`}>
+      {children}
+    </div>
+  );
 }
 
-export function Alert({ kind = 'error', children }) {
+export function Alert({ kind = 'error', children, className = '' }) {
   if (!children) return null;
   const styles = {
-    error: 'bg-red-50 text-red-700 border-red-200',
-    success: 'bg-green-50 text-green-700 border-green-200',
-    info: 'bg-primary-50 text-primary-700 border-primary-100',
+    error: 'border-lacquer/40 bg-lacquer-soft text-lacquer-dark',
+    success: 'border-jade/40 bg-jade-soft text-jade-dark',
+    info: 'border-brass/50 bg-brass-soft/60 text-ink',
   };
   return (
-    <div role="alert" className={`rounded-lg border px-4 py-3 text-sm ${styles[kind]}`}>
+    <div
+      role="alert"
+      className={`rounded-[2px] border px-4 py-3 text-sm leading-relaxed ${styles[kind] || styles.error} ${className}`}
+    >
       {children}
     </div>
   );
@@ -58,15 +116,15 @@ export function ErrorState({ error, onRetry, className = '' }) {
   if (!error) return null;
   const msg = typeof error === 'string' ? error : error.message || 'Đã xảy ra lỗi.';
   return (
-    <div className={`space-y-3 ${className}`}>
+    <div className={className}>
       <Alert kind="error">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <span>{msg}</span>
           {onRetry && (
             <Button
               type="button"
               variant="secondary"
-              className="!py-1 !px-2.5 !text-xs self-start sm:self-auto shrink-0 !border-red-300 hover:!bg-red-100"
+              className="self-start !px-3 !py-1.5 !text-xs sm:self-auto shrink-0"
               onClick={onRetry}
             >
               Thử lại
@@ -80,55 +138,191 @@ export function ErrorState({ error, onRetry, className = '' }) {
 
 export function Spinner({ label = 'Đang tải...' }) {
   return (
-    <div className="flex items-center justify-center gap-3 py-10 text-sm text-slate-500">
-      <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-300 border-t-primary-600" />
-      {label}
+    <div className="flex items-center justify-center gap-3 py-12 text-sm text-ash">
+      <span className="h-4 w-4 animate-spin rounded-full border-2 border-ink/20 border-t-lacquer" />
+      <span>{label}</span>
     </div>
   );
 }
 
-// Nhãn trạng thái khách sạn / booking, màu theo giá trị
+export function SkeletonCard({ featured = false }) {
+  return (
+    <div
+      className={`animate-pulse rounded-[2px] border border-ink/10 bg-ivory p-5 ${
+        featured ? 'grid grid-cols-1 gap-5 md:grid-cols-12' : 'flex flex-col gap-4'
+      }`}
+    >
+      <div className={featured ? 'h-56 bg-paper md:col-span-5' : 'h-44 bg-paper'} />
+      <div className={featured ? 'flex flex-col justify-between space-y-4 md:col-span-7' : 'space-y-3'}>
+        <div className="space-y-2.5">
+          <div className="h-3 w-24 bg-paper" />
+          <div className="h-6 w-3/4 bg-paper" />
+          <div className="h-4 w-1/2 bg-paper" />
+          <div className="h-10 w-full bg-paper" />
+        </div>
+        <div className="flex items-center justify-between border-t border-ink/10 pt-3">
+          <div className="h-5 w-28 bg-paper" />
+          <div className="h-9 w-24 bg-paper" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function EmptyState({ title, description, city = '', actionLabel, actionTo, onAction }) {
+  return (
+    <Card className="px-6 py-12 text-center">
+      <div className="mx-auto mb-5 w-44">
+        <CityArt city={city} hotelId={1} className="h-28 w-full" />
+      </div>
+      {title && <h2 className="font-serif text-xl font-semibold text-ink">{title}</h2>}
+      {description && <p className="mx-auto mt-2 max-w-md text-sm text-ash">{description}</p>}
+      {(actionLabel && (actionTo || onAction)) && (
+        <div className="mt-6">
+          {actionTo ? (
+            <Button variant="secondary" to={actionTo}>
+              {actionLabel}
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={onAction}>
+              {actionLabel}
+            </Button>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// Nhãn trạng thái tiếng Việt (giữ nguyên giá trị gốc cho logic)
+export const STATUS_LABELS = {
+  PENDING: 'Chờ duyệt',
+  APPROVED: 'Đã duyệt',
+  REJECTED: 'Từ chối',
+  SUSPENDED: 'Tạm khoá',
+  HOLD: 'Đang giữ chỗ',
+  OTP_SENT: 'Chờ nhập OTP',
+  CONFIRMED: 'Đã xác nhận',
+  CANCELLED: 'Đã huỷ',
+  EXPIRED: 'Hết hạn',
+  FAILED: 'Thất bại',
+};
+
+export function getStatusLabel(value) {
+  return STATUS_LABELS[value] || value;
+}
+
 const STATUS_STYLES = {
-  PENDING: 'bg-amber-100 text-amber-700',
-  APPROVED: 'bg-green-100 text-green-700',
-  REJECTED: 'bg-red-100 text-red-700',
-  SUSPENDED: 'bg-slate-200 text-slate-700',
-  HOLD: 'bg-amber-100 text-amber-700',
-  OTP_SENT: 'bg-sky-100 text-sky-700',
-  CONFIRMED: 'bg-green-100 text-green-700',
-  CANCELLED: 'bg-slate-200 text-slate-700',
-  EXPIRED: 'bg-slate-200 text-slate-500',
-  FAILED: 'bg-red-100 text-red-700',
+  PENDING: 'border-brass/50 bg-brass-soft/60 text-ink',
+  APPROVED: 'border-jade/40 bg-jade-soft text-jade-dark',
+  REJECTED: 'border-lacquer/40 bg-lacquer-soft text-lacquer-dark',
+  SUSPENDED: 'border-ink/25 bg-paper text-ash',
+  HOLD: 'border-brass/50 bg-brass-soft/60 text-ink',
+  OTP_SENT: 'border-brass/60 bg-ivory text-ink',
+  CONFIRMED: 'border-jade/40 bg-jade-soft text-jade-dark',
+  CANCELLED: 'border-ink/20 bg-paper text-ash',
+  EXPIRED: 'border-ink/20 bg-paper text-ash',
+  FAILED: 'border-lacquer/40 bg-lacquer-soft text-lacquer-dark',
 };
 
 export function StatusBadge({ value }) {
-  const style = STATUS_STYLES[value] || 'bg-slate-100 text-slate-600';
-  return <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{value}</span>;
+  const style = STATUS_STYLES[value] || 'border-ink/20 bg-paper text-ash';
+  return (
+    <span
+      className={`inline-block rounded-[2px] border px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider ${style}`}
+    >
+      {getStatusLabel(value)}
+    </span>
+  );
 }
 
+// Hộp thoại dùng chung: đóng bằng Escape, giữ focus bên trong
 export function Modal({ isOpen, onClose, title, children }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevFocused = document.activeElement;
+    const dialogEl = dialogRef.current;
+
+    // Đưa focus vào nút hoặc phần tử tương tác đầu tiên trong modal
+    if (dialogEl) {
+      const focusable = dialogEl.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (focusable.length > 0) {
+        focusable[0].focus();
+      } else {
+        dialogEl.focus();
+      }
+    }
+
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogEl) {
+        const focusable = Array.from(
+          dialogEl.querySelectorAll(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (prevFocused && typeof prevFocused.focus === 'function') {
+        prevFocused.focus();
+      }
+    };
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 px-4 py-6"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <Card className="max-h-[90vh] w-full max-w-lg overflow-y-auto p-6">
-        <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-          <h2 className="text-lg font-bold text-slate-800">{title}</h2>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[2px] border border-ink/25 bg-ivory p-6 outline-none"
+      >
+        <div className="mb-4 flex items-center justify-between border-b border-ink/15 pb-3">
+          <h2 id="modal-title" className="font-serif text-xl font-semibold text-ink">
+            {title}
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="text-lg font-semibold text-slate-400 hover:text-slate-600"
+            aria-label="Đóng hộp thoại"
+            className="rounded-[2px] px-2 py-1 text-base text-ash transition-colors hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer"
           >
             ✕
           </button>
         </div>
         {children}
-      </Card>
+      </div>
     </div>
   );
 }
-
-// Định dạng tiền/ngày nằm ở src/utils/format.js (formatVND, formatDate, ...)

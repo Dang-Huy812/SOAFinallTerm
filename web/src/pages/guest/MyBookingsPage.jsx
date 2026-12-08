@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Alert, Button, Card, ErrorState, Spinner, StatusBadge } from '../../components/ui.jsx';
+import {
+  Alert,
+  Button,
+  EmptyState,
+  ErrorState,
+  Modal,
+  Spinner,
+  StatusBadge,
+} from '../../components/ui.jsx';
 import { formatDate, formatDateTime, formatVND, refundInfo } from '../../utils/format.js';
 
 const STATUS_OPTIONS = [
@@ -10,7 +17,7 @@ const STATUS_OPTIONS = [
   ['OTP_SENT', 'Chờ nhập OTP'],
   ['CONFIRMED', 'Đã xác nhận'],
   ['CANCELLED', 'Đã huỷ'],
-  ['EXPIRED', 'Đã hết hạn'],
+  ['EXPIRED', 'Hết hạn'],
   ['FAILED', 'Thất bại'],
 ];
 
@@ -18,8 +25,8 @@ function holdStillValid(b) {
   return b.holdExpiresAt && new Date(b.holdExpiresAt).getTime() > Date.now();
 }
 
-// Lịch sử booking của GUEST: lọc theo trạng thái, huỷ (nêu rõ mức hoàn tiền
-// dự kiến), tiếp tục thanh toán với booking HOLD/OTP_SENT còn hạn.
+// Lịch sử booking của GUEST: lọc theo trạng thái dạng tab cuộn ngang,
+// mỗi booking là một cuống vé, hộp thoại huỷ dùng Modal chung.
 export default function MyBookingsPage() {
   const [filter, setFilter] = useState('');
   const [bookings, setBookings] = useState(null);
@@ -27,7 +34,7 @@ export default function MyBookingsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const [cancelTarget, setCancelTarget] = useState(null); // booking đang định huỷ
+  const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
 
@@ -58,7 +65,6 @@ export default function MyBookingsPage() {
       setCancelTarget(null);
       load();
     } catch (err) {
-      // CANCEL_NOT_ALLOWED: đã quá mốc 14:00 ngày nhận phòng
       setCancelError(err.message);
     } finally {
       setCancelling(false);
@@ -66,37 +72,58 @@ export default function MyBookingsPage() {
   }
 
   return (
-    <div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-slate-800">Booking của tôi</h1>
-        <select
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-primary-500"
-        >
-          {STATUS_OPTIONS.map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </select>
+    <div className="animate-editorial-in space-y-6">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-lacquer">
+          Hành trình của tôi
+        </p>
+        <h1 className="mt-1 font-serif text-3xl font-semibold text-ink">Booking của tôi</h1>
       </div>
 
-      {notice && (
-        <div className="mb-4">
-          <Alert kind="success">{notice}</Alert>
-        </div>
-      )}
-      {error && (
-        <div className="mb-4">
-          <ErrorState error={error} onRetry={load} />
-        </div>
-      )}
+      {/* Lọc trạng thái dạng tab cuộn ngang */}
+      <div
+        role="tablist"
+        aria-label="Lọc theo trạng thái booking"
+        className="flex gap-1 overflow-x-auto border-b border-ink/15 pb-px"
+      >
+        {STATUS_OPTIONS.map(([value, label]) => {
+          const active = filter === value;
+          return (
+            <button
+              key={value || 'all'}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter(value)}
+              className={`shrink-0 whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lacquer ${
+                active
+                  ? 'border-lacquer text-ink'
+                  : 'border-transparent text-ash hover:text-ink'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
 
-      {loading && <Spinner label="Đang tải booking..." />}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <ErrorState error={error} onRetry={load} />}
+
+      {loading && <Spinner label="Đang tải danh sách booking..." />}
 
       {!loading && bookings && bookings.length === 0 && (
-        <Card className="p-10 text-center text-sm text-slate-500">
-          Bạn chưa có booking nào. <Link to="/" className="text-primary-600 hover:underline">Tìm phòng ngay</Link>.
-        </Card>
+        <EmptyState
+          title="Chưa có booking nào"
+          description={
+            filter
+              ? 'Không có đơn đặt phòng nào ở trạng thái đã chọn.'
+              : 'Bạn chưa thực hiện đặt phòng nào. Hãy bắt đầu tìm điểm dừng chân phù hợp.'
+          }
+          actionLabel={filter ? 'Xem tất cả' : 'Tìm phòng ngay'}
+          onAction={filter ? () => setFilter('') : undefined}
+          actionTo={filter ? undefined : '/'}
+        />
       )}
 
       {!loading && bookings && bookings.length > 0 && (
@@ -104,49 +131,85 @@ export default function MyBookingsPage() {
           {bookings.map((b) => {
             const canContinue = ['HOLD', 'OTP_SENT'].includes(b.status) && holdStillValid(b);
             return (
-              <Card key={b.id} className="p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-base font-semibold text-slate-800">{b.hotelName}</h2>
-                      <StatusBadge value={b.status} />
-                    </div>
-                    <p className="mt-1 text-sm text-slate-500">{b.roomTypeName} · {b.guests} khách · {b.guestName}</p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      {formatDate(b.checkIn)} → {formatDate(b.checkOut)} ({b.nights} đêm)
-                    </p>
-                    <p className="mt-1 text-xs text-slate-400">Tạo lúc {formatDateTime(b.createdAt)} · Mã #{b.id}</p>
+              <article
+                key={b.id}
+                className="flex flex-col border border-ink/20 bg-ivory md:flex-row"
+              >
+                {/* Phần thông tin chính của cuống vé */}
+                <div className="flex-1 p-5 sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-xs uppercase tracking-wider text-ash">
+                      Mã vé #{b.id}
+                    </span>
+                    <StatusBadge value={b.status} />
                   </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <span className="text-base font-bold text-primary-600">{formatVND(b.totalAmount)}</span>
-                    <div className="flex gap-2">
-                      {canContinue && (
-                        <Link to={`/bookings/${b.id}/pay`}>
-                          <Button>Tiếp tục thanh toán</Button>
-                        </Link>
-                      )}
-                      {b.status === 'CONFIRMED' && (
-                        <Button variant="danger" onClick={() => { setCancelTarget(b); setCancelError(''); }}>
-                          Huỷ
-                        </Button>
-                      )}
-                    </div>
+                  <h2 className="mt-2 font-serif text-xl font-semibold text-ink">
+                    {b.hotelName}
+                  </h2>
+                  <p className="mt-1 text-sm text-ink/85">
+                    {b.roomTypeName} · {b.guests} khách · {b.guestName}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-ash">
+                    <span>
+                      Lưu trú: <strong className="font-medium text-ink">{formatDate(b.checkIn)} → {formatDate(b.checkOut)}</strong> ({b.nights} đêm)
+                    </span>
+                    <span>Đặt lúc {formatDateTime(b.createdAt)}</span>
                   </div>
                 </div>
-              </Card>
+
+                {/* Đường răng cưa ngăn cuống vé */}
+                <div className="border-t border-dashed border-ink/25 md:border-l md:border-t-0" />
+
+                {/* Phần tổng tiền & thao tác */}
+                <div className="flex flex-row items-center justify-between gap-4 bg-paper/45 p-5 sm:p-6 md:w-64 md:flex-col md:items-end md:justify-center">
+                  <div className="md:text-right">
+                    <span className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-ash">
+                      Tổng tiền
+                    </span>
+                    <span className="font-serif text-xl font-semibold text-lacquer">
+                      {formatVND(b.totalAmount)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {canContinue && (
+                      <Button variant="primary" to={`/bookings/${b.id}/pay`} className="!px-3.5 !py-2 !text-xs">
+                        Tiếp tục thanh toán
+                      </Button>
+                    )}
+                    {b.status === 'CONFIRMED' && (
+                      <Button
+                        variant="secondary"
+                        className="!border-lacquer/40 !px-3.5 !py-2 !text-xs !text-lacquer-dark hover:!bg-lacquer-soft"
+                        onClick={() => {
+                          setCancelTarget(b);
+                          setCancelError('');
+                        }}
+                      >
+                        Huỷ đặt phòng
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Hộp thoại xác nhận huỷ, nêu rõ mức hoàn tiền dự kiến theo chính sách */}
-      {cancelTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4" role="dialog" aria-modal="true">
-          <Card className="w-full max-w-md p-6">
-            <h2 className="text-lg font-bold text-slate-800">Huỷ booking #{cancelTarget.id}?</h2>
-            <p className="mt-2 text-sm text-slate-600">
-              {cancelTarget.hotelName} · {formatDate(cancelTarget.checkIn)} → {formatDate(cancelTarget.checkOut)}
+      {/* Hộp thoại huỷ dùng chung Modal (Escape + giữ focus) */}
+      <Modal
+        isOpen={Boolean(cancelTarget)}
+        onClose={() => !cancelling && setCancelTarget(null)}
+        title={cancelTarget ? `Huỷ booking #${cancelTarget.id}?` : ''}
+      >
+        {cancelTarget && (
+          <div className="space-y-4">
+            <p className="text-sm text-ash">
+              <strong className="font-medium text-ink">{cancelTarget.hotelName}</strong> ·{' '}
+              {formatDate(cancelTarget.checkIn)} → {formatDate(cancelTarget.checkOut)}
             </p>
+
             {(() => {
               const r = refundInfo(cancelTarget.checkIn, cancelTarget.totalAmount);
               return r.hoursLeft <= 0 ? (
@@ -154,9 +217,9 @@ export default function MyBookingsPage() {
                   Đã quá mốc 14:00 ngày nhận phòng ({formatDate(cancelTarget.checkIn)}), không thể huỷ theo chính sách.
                 </Alert>
               ) : (
-                <div className="mt-4 rounded-lg bg-primary-50 p-4 text-sm text-primary-700">
-                  Chính sách hoàn tiền:
-                  <ul className="mt-1 list-inside list-disc space-y-1">
+                <div className="border border-jade/30 bg-jade-soft p-4 text-sm text-jade-dark">
+                  <p className="font-semibold">Chính sách hoàn tiền:</p>
+                  <ul className="mt-1.5 list-inside list-disc space-y-1">
                     <li>
                       Còn ≥ 48 giờ đến 14:00 ngày nhận phòng: hoàn <b>100%</b>.
                     </li>
@@ -164,7 +227,7 @@ export default function MyBookingsPage() {
                       Ít hơn 48 giờ: hoàn <b>50%</b>.
                     </li>
                   </ul>
-                  <p className="mt-2">
+                  <p className="mt-3 border-t border-jade/20 pt-2.5">
                     Đơn này còn <b>{Math.floor(r.hoursLeft)} giờ</b> đến mốc → dự kiến hoàn{' '}
                     <b>
                       {r.percent}% = {formatVND(r.amount)}
@@ -174,12 +237,10 @@ export default function MyBookingsPage() {
                 </div>
               );
             })()}
-            {cancelError && (
-              <div className="mt-3">
-                <Alert kind="error">{cancelError}</Alert>
-              </div>
-            )}
-            <div className="mt-5 flex justify-end gap-3">
+
+            {cancelError && <Alert kind="error">{cancelError}</Alert>}
+
+            <div className="flex justify-end gap-3 pt-2">
               <Button variant="secondary" onClick={() => setCancelTarget(null)} disabled={cancelling}>
                 Đóng
               </Button>
@@ -187,9 +248,9 @@ export default function MyBookingsPage() {
                 {cancelling ? 'Đang huỷ...' : 'Xác nhận huỷ'}
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

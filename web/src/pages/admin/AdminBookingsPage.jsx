@@ -1,19 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../api.js';
-import { Alert, Button, Card, Input, Spinner, StatusBadge } from '../../components/ui.jsx';
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Input,
+  Spinner,
+  StatusBadge,
+} from '../../components/ui.jsx';
 import { formatDate, formatDateTime, formatVND } from '../../utils/format.js';
 
 const STATUS_OPTIONS = [
   ['', 'Tất cả trạng thái'],
-  ['HOLD', 'Đang giữ chỗ (HOLD)'],
-  ['OTP_SENT', 'Chờ nhập OTP (OTP_SENT)'],
-  ['CONFIRMED', 'Đã xác nhận (CONFIRMED)'],
-  ['CANCELLED', 'Đã huỷ (CANCELLED)'],
-  ['EXPIRED', 'Đã hết hạn (EXPIRED)'],
-  ['FAILED', 'Thất bại (FAILED)'],
+  ['HOLD', 'Đang giữ chỗ'],
+  ['OTP_SENT', 'Chờ nhập OTP'],
+  ['CONFIRMED', 'Đã xác nhận'],
+  ['CANCELLED', 'Đã huỷ'],
+  ['EXPIRED', 'Hết hạn'],
+  ['FAILED', 'Thất bại'],
 ];
 
-// Trang quản lý tất cả booking của ADMIN: lọc theo trạng thái và mã khách sạn (hotelId).
+// Trang quản lý tất cả booking của ADMIN.
 export default function AdminBookingsPage() {
   const [status, setStatus] = useState('');
   const [hotelIdInput, setHotelIdInput] = useState('');
@@ -55,26 +63,29 @@ export default function AdminBookingsPage() {
   }
 
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="text-xl font-bold text-slate-800">Tất cả booking trong hệ thống</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Theo dõi toàn bộ đơn đặt phòng trên toàn hệ thống, lọc theo trạng thái và khách sạn
+    <div className="space-y-5">
+      <div className="border-b border-ink/15 pb-4">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
+          Quản trị hệ thống
         </p>
+        <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Tất cả booking</h1>
       </div>
 
-      {/* Form bộ lọc */}
-      <Card className="mb-6 p-4">
+      {/* Bộ lọc gọn */}
+      <Card className="p-4">
         <form onSubmit={handleFilterSubmit} className="flex flex-wrap items-end gap-3">
           <div className="w-full sm:w-56">
-            <label htmlFor="adStatus" className="mb-1 block text-sm font-medium text-slate-700">
+            <label
+              htmlFor="adStatus"
+              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
+            >
               Trạng thái
             </label>
             <select
               id="adStatus"
               value={status}
               onChange={(e) => setStatus(e.target.value)}
-              className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-primary-500"
+              className="block w-full rounded-[2px] border border-ink/25 bg-ivory px-3 py-2.5 text-sm text-ink outline-none focus:border-ink"
             >
               {STATUS_OPTIONS.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
@@ -84,7 +95,7 @@ export default function AdminBookingsPage() {
 
           <div className="w-full sm:w-48">
             <Input
-              label="Mã khách sạn (hotelId)"
+              label="Mã khách sạn"
               id="adHotelId"
               type="number"
               placeholder="VD: 1"
@@ -104,25 +115,23 @@ export default function AdminBookingsPage() {
         </form>
       </Card>
 
-      {error && (
-        <div className="mb-4">
-          <Alert kind="error">{error}</Alert>
-        </div>
-      )}
-
+      {error && <ErrorState error={error} onRetry={load} />}
       {loading && <Spinner label="Đang tải danh sách booking..." />}
 
       {!loading && bookings && bookings.length === 0 && (
-        <Card className="p-10 text-center text-sm text-slate-500">
-          Không tìm thấy booking nào phù hợp với bộ lọc hiện tại.
-        </Card>
+        <EmptyState
+          title="Không tìm thấy booking nào"
+          description="Không có đơn đặt phòng nào khớp với bộ lọc hiện tại."
+          actionLabel={status || appliedHotelId ? 'Xoá bộ lọc' : undefined}
+          onAction={status || appliedHotelId ? handleReset : undefined}
+        />
       )}
 
       {!loading && bookings && bookings.length > 0 && (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+              <thead className="border-b border-ink/20 bg-paper/70 text-[11px] uppercase tracking-[0.12em] text-ash">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Mã đơn</th>
                   <th className="px-4 py-3 font-semibold">Khách sạn</th>
@@ -134,32 +143,30 @@ export default function AdminBookingsPage() {
                   <th className="px-4 py-3 font-semibold">Tạo lúc</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-ink/10">
                 {bookings.map((b) => (
-                  <tr key={b.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-mono font-medium text-slate-800">#{b.id}</td>
+                  <tr key={b.id} className="hover:bg-paper/45">
+                    <td className="px-4 py-3 font-mono font-medium text-ink">#{b.id}</td>
                     <td className="px-4 py-3">
-                      <p className="font-medium text-slate-800">{b.hotelName}</p>
-                      <p className="text-xs text-slate-400">ID #{b.hotelId}</p>
+                      <p className="font-medium text-ink">{b.hotelName}</p>
+                      <p className="text-xs text-ash">ID #{b.hotelId}</p>
                     </td>
-                    <td className="px-4 py-3 font-medium text-slate-800">{b.roomTypeName}</td>
+                    <td className="px-4 py-3 font-medium text-ink">{b.roomTypeName}</td>
                     <td className="px-4 py-3">
-                      <p className="font-medium text-slate-800">{b.guestName}</p>
-                      <p className="text-xs text-slate-500">{b.guestPhone} · {b.guests} khách</p>
+                      <p className="font-medium text-ink">{b.guestName}</p>
+                      <p className="text-xs text-ash">{b.guestPhone} · {b.guests} khách</p>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">
+                    <td className="px-4 py-3 text-ink">
                       <p>{formatDate(b.checkIn)} → {formatDate(b.checkOut)}</p>
-                      <p className="text-xs text-slate-400">({b.nights} đêm)</p>
+                      <p className="text-xs text-ash">({b.nights} đêm)</p>
                     </td>
-                    <td className="px-4 py-3 font-semibold text-primary-600">
+                    <td className="px-4 py-3 font-mono font-semibold text-lacquer">
                       {formatVND(b.totalAmount)}
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge value={b.status} />
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-500">
-                      {formatDateTime(b.createdAt)}
-                    </td>
+                    <td className="px-4 py-3 text-xs text-ash">{formatDateTime(b.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>

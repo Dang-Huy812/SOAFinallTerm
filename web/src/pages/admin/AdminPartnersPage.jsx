@@ -3,8 +3,7 @@ import { api } from '../../api.js';
 import { Alert, Button, Card, Input } from '../../components/ui.jsx';
 import { isValidPhone } from '../../utils/format.js';
 
-// Form tạo tài khoản partner cho ADMIN: hiển thị lỗi USERNAME_EXISTS,
-// EMAIL_EXISTS theo từng trường cụ thể.
+// Form tạo tài khoản partner cho ADMIN: hiển thị lỗi USERNAME_EXISTS, EMAIL_EXISTS theo trường.
 export default function AdminPartnersPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -25,7 +24,6 @@ export default function AdminPartnersPage() {
     setFormError('');
     setCreatedPartner(null);
 
-    // Kiểm tra sơ bộ client-side
     const u = username.trim();
     const p = password;
     const fn = fullName.trim();
@@ -63,7 +61,6 @@ export default function AdminPartnersPage() {
         email: em,
       });
       setCreatedPartner(data);
-      // Reset form
       setUsername('');
       setPassword('');
       setFullName('');
@@ -83,41 +80,38 @@ export default function AdminPartnersPage() {
   }
 
   return (
-    <div className="mx-auto max-w-xl">
-      <div className="mb-6">
-        <h1 className="text-xl font-bold text-slate-800">Tạo tài khoản đối tác mới</h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Cấp tài khoản PARTNER để đối tác đăng nhập quản lý khách sạn và phòng
+    <div className="mx-auto max-w-xl space-y-5">
+      <div className="border-b border-ink/15 pb-4">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
+          Quản trị hệ thống
+        </p>
+        <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Tạo tài khoản đối tác</h1>
+        <p className="mt-1 text-sm text-ash">
+          Cấp tài khoản đối tác để đăng nhập quản lý khách sạn và loại phòng.
         </p>
       </div>
 
       {createdPartner && (
-        <div className="mb-6">
-          <Alert kind="success">
-            <div>
-              <p className="font-semibold">Tạo tài khoản đối tác thành công!</p>
-              <ul className="mt-2 space-y-1 text-xs">
-                <li>ID: <b>#{createdPartner.id}</b></li>
-                <li>Tên đăng nhập: <b>{createdPartner.username}</b></li>
-                <li>Họ tên: <b>{createdPartner.fullName}</b></li>
-                <li>Email: <b>{createdPartner.email}</b></li>
-                <li>Vai trò: <b>{createdPartner.role}</b></li>
-              </ul>
-            </div>
-          </Alert>
-        </div>
+        <Alert kind="success">
+          <div>
+            <p className="font-semibold">Tạo tài khoản đối tác thành công</p>
+            <ul className="mt-2 space-y-1 text-xs">
+              <li>ID: <b>#{createdPartner.id}</b></li>
+              <li>Tên đăng nhập: <b>{createdPartner.username}</b></li>
+              <li>Họ tên: <b>{createdPartner.fullName}</b></li>
+              <li>Email: <b>{createdPartner.email}</b></li>
+              <li>Vai trò: <b>{createdPartner.role}</b></li>
+            </ul>
+          </div>
+        </Alert>
       )}
 
-      {formError && (
-        <div className="mb-4">
-          <Alert kind="error">{formError}</Alert>
-        </div>
-      )}
+      {formError && <Alert kind="error">{formError}</Alert>}
 
       <Card className="p-6">
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <Input
-            label="Tên đăng nhập (username) *"
+            label="Tên đăng nhập *"
             id="pUsername"
             value={username}
             onChange={(e) => {
@@ -126,9 +120,9 @@ export default function AdminPartnersPage() {
             }}
             placeholder="VD: partner_danang"
             error={usernameError}
+            showError={Boolean(usernameError)}
             required
           />
-          {usernameError && <p className="-mt-3 text-xs text-red-600">{usernameError}</p>}
 
           <Input
             label="Mật khẩu *"
@@ -169,13 +163,13 @@ export default function AdminPartnersPage() {
             }}
             placeholder="VD: contact@hotelachau.com"
             error={emailError}
+            showError={Boolean(emailError)}
             required
           />
-          {emailError && <p className="-mt-3 text-xs text-red-600">{emailError}</p>}
 
           <div className="pt-2">
             <Button type="submit" className="w-full" disabled={submitting}>
-              {submitting ? 'Đang tạo tài khoản...' : 'Tạo đối tác (POST /api/admin/partners)'}
+              {submitting ? 'Đang tạo tài khoản...' : 'Tạo tài khoản đối tác'}
             </Button>
           </div>
         </form>

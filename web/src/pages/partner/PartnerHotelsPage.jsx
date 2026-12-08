@@ -1,19 +1,26 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Alert, Button, Card, ErrorState, Input, Modal, Spinner, StatusBadge } from '../../components/ui.jsx';
+import {
+  Alert,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  Input,
+  Modal,
+  Spinner,
+  StatusBadge,
+} from '../../components/ui.jsx';
 
-// Trang "Khách sạn của tôi" cho PARTNER: danh sách khách sạn, huy hiệu trạng thái,
-// lý do từ chối nếu REJECTED, form đăng ký mới và sửa thông tin (REJECTED -> PENDING).
+// Trang "Khách sạn của tôi" cho PARTNER: tiết chế, ưu tiên mật độ thông tin và thao tác nhanh.
 export default function PartnerHotelsPage() {
   const [hotels, setHotels] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Modal thêm/sửa khách sạn
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingHotel, setEditingHotel] = useState(null); // null = tạo mới
+  const [editingHotel, setEditingHotel] = useState(null);
   const [name, setName] = useState('');
   const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
@@ -77,7 +84,7 @@ export default function PartnerHotelsPage() {
         await api.updatePartnerHotel(editingHotel.id, body);
         setNotice(
           editingHotel.status === 'REJECTED'
-            ? `Đã cập nhật khách sạn "${body.name}". Khách sạn đã chuyển về trạng thái PENDING chờ admin duyệt lại.`
+            ? `Đã cập nhật khách sạn "${body.name}". Khách sạn đã chuyển về trạng thái Chờ duyệt để admin xem xét lại.`
             : `Đã cập nhật thông tin khách sạn "${body.name}".`
         );
       } else {
@@ -94,79 +101,72 @@ export default function PartnerHotelsPage() {
   }
 
   return (
-    <div>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/15 pb-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-800">Khách sạn của tôi</h1>
-          <p className="mt-1 text-sm text-slate-500">Quản lý danh sách khách sạn và theo dõi trạng thái duyệt</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ash">
+            Cổng đối tác
+          </p>
+          <h1 className="mt-1 font-serif text-2xl font-semibold text-ink">Khách sạn của tôi</h1>
         </div>
         <Button onClick={openCreateModal}>+ Đăng ký khách sạn mới</Button>
       </div>
 
-      {notice && (
-        <div className="mb-4">
-          <Alert kind="success">{notice}</Alert>
-        </div>
-      )}
-      {error && (
-        <div className="mb-4">
-          <ErrorState error={error} onRetry={load} />
-        </div>
-      )}
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <ErrorState error={error} onRetry={load} />}
 
       {loading && <Spinner label="Đang tải danh sách khách sạn..." />}
 
       {!loading && hotels && hotels.length === 0 && (
-        <Card className="p-10 text-center text-sm text-slate-500">
-          Bạn chưa có khách sạn nào. Bấm <b>"+ Đăng ký khách sạn mới"</b> để bắt đầu.
-        </Card>
+        <EmptyState
+          title="Bạn chưa có khách sạn nào"
+          description="Đăng ký khách sạn đầu tiên để bắt đầu quản lý loại phòng và nhận đặt phòng."
+          actionLabel="+ Đăng ký khách sạn mới"
+          onAction={openCreateModal}
+        />
       )}
 
       {!loading && hotels && hotels.length > 0 && (
-        <div className="space-y-4">
+        <div className="divide-y divide-ink/15 border border-ink/15 bg-ivory">
           {hotels.map((h) => (
-            <Card key={h.id} className="p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex-1">
-                  <div className="flex items-center gap-3">
-                    <h2 className="text-lg font-semibold text-slate-800">{h.name}</h2>
-                    <StatusBadge value={h.status} />
+            <div key={h.id} className="flex flex-wrap items-start justify-between gap-4 p-5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="font-serif text-lg font-semibold text-ink">{h.name}</h2>
+                  <StatusBadge value={h.status} />
+                </div>
+                <p className="mt-1 text-sm text-ash">
+                  {h.city} · {h.address}
+                </p>
+                {h.description && <p className="mt-2 text-sm text-ink/85">{h.description}</p>}
+
+                {h.status === 'REJECTED' && (
+                  <div className="mt-3 border border-lacquer/35 bg-lacquer-soft p-3 text-sm text-lacquer-dark">
+                    <p className="font-semibold">Lý do từ chối:</p>
+                    <p className="mt-0.5">{h.rejectReason || 'Không có lý do cụ thể.'}</p>
+                    <p className="mt-1 text-xs">
+                      * Sau khi sửa thông tin, khách sạn sẽ tự động chuyển về trạng thái <b>Chờ duyệt</b>.
+                    </p>
                   </div>
-                  <p className="mt-1 text-sm text-slate-500">
-                    {h.city} · {h.address}
-                  </p>
-                  {h.description && <p className="mt-2 text-sm text-slate-600">{h.description}</p>}
-
-                  {/* Lý do từ chối nếu REJECTED */}
-                  {h.status === 'REJECTED' && (
-                    <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-                      <p className="font-semibold">Lý do từ chối:</p>
-                      <p className="mt-0.5">{h.rejectReason || 'Không có lý do cụ thể.'}</p>
-                      <p className="mt-1 text-xs text-red-600">
-                        * Sau khi bạn sửa lại thông tin, khách sạn sẽ tự động chuyển về trạng thái <b>PENDING</b> để admin xem xét duyệt lại.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="secondary" onClick={() => openEditModal(h)}>
-                    Sửa thông tin
-                  </Button>
-                  <Link to={`/partner/hotels/${h.id}/room-types`}>
-                    <Button variant="secondary">Quản lý loại phòng</Button>
-                  </Link>
-                  <Link to={`/partner/hotels/${h.id}/bookings`}>
-                    <Button>Booking của khách sạn</Button>
-                  </Link>
-                </div>
+                )}
               </div>
-            </Card>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="secondary" className="!px-3 !py-1.5 !text-xs" onClick={() => openEditModal(h)}>
+                  Sửa thông tin
+                </Button>
+                <Button variant="secondary" className="!px-3 !py-1.5 !text-xs" to={`/partner/hotels/${h.id}/room-types`}>
+                  Quản lý loại phòng
+                </Button>
+                <Button variant="primary" className="!px-3 !py-1.5 !text-xs" to={`/partner/hotels/${h.id}/bookings`}>
+                  Booking của khách sạn
+                </Button>
+              </div>
+            </div>
           ))}
         </div>
       )}
 
-      {/* Modal đăng ký / sửa khách sạn */}
       <Modal
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -202,7 +202,10 @@ export default function PartnerHotelsPage() {
             required
           />
           <div>
-            <label htmlFor="hDesc" className="mb-1 block text-sm font-medium text-slate-700">
+            <label
+              htmlFor="hDesc"
+              className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.14em] text-ash"
+            >
               Mô tả khách sạn (tuỳ chọn)
             </label>
             <textarea
@@ -210,9 +213,9 @@ export default function PartnerHotelsPage() {
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Tiện nghi, vị trí, điểm nổi bật..."
+              placeholder="Vị trí, điểm nổi bật..."
               maxLength={2000}
-              className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+              className="block w-full rounded-[2px] border border-ink/25 bg-ivory px-3 py-2 text-sm text-ink outline-none focus:border-ink focus:ring-1 focus:ring-ink"
             />
           </div>
 
